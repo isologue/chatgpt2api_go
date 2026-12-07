@@ -212,7 +212,9 @@ func readConsoleQuery(r *http.Request) (consoleQuery, error) {
 	if q.Async != "" && q.Async != "true" && q.Async != "false" {
 		return q, Err(400, "invalid_async", "调用方式无效")
 	}
-	if q.Format != "" && q.Format != "url" && q.Format != "b64_json" && q.Format != "json" && q.Format != "text" {
+	switch q.Format {
+	case "", "url", "b64_json", "json", "text", "mp3", "opus", "aac", "flac", "wav", "pcm":
+	default:
 		return q, Err(400, "invalid_format", "返回格式无效")
 	}
 	if r.URL.Query().Get("from") != "" || r.URL.Query().Get("to") != "" {

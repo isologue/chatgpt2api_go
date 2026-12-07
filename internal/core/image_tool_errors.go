@@ -78,7 +78,15 @@ func assistantImageTargetMissing(message map[string]any) bool {
 		return false
 	}
 	text := strings.TrimSpace(visibleText(message))
-	return assistantMissingImageRequest.MatchString(text) && assistantMissingImageReason.MatchString(text)
+	return assistantMissingImageRequest.MatchString(text) && assistantMissingImageReason.MatchString(text) || assistantMissingNumberedImage(text)
+}
+
+func assistantMissingNumberedImage(text string) bool {
+	lower := strings.ToLower(text)
+	hasUpload := strings.Contains(text, "\u8bf7\u4e0a\u4f20") || strings.Contains(text, "\u8bf7\u8865\u5145") || strings.Contains(text, "\u8bf7\u5148\u4e0a\u4f20") || strings.Contains(text, "\u8bf7\u518d\u6b21\u4e0a\u4f20") || strings.Contains(text, "\u8bf7\u91cd\u65b0\u4e0a\u4f20") || strings.Contains(lower, "please upload")
+	hasMissing := strings.Contains(text, "\u5c1a\u672a\u6536\u5230") || strings.Contains(text, "\u672a\u6536\u5230") || strings.Contains(text, "\u6ca1\u6709\u6536\u5230") || strings.Contains(text, "\u7f3a\u5c11") || strings.Contains(text, "\u4ec5\u6536\u5230") || strings.Contains(text, "\u53ea\u6536\u5230") || strings.Contains(text, "\u5176\u4e2d\u6ca1\u6709")
+	hasReference := strings.Contains(text, "\u53c2\u8003\u56fe") || strings.Contains(text, "\u4ea7\u54c1\u56fe") || strings.Contains(text, "\u5b9e\u7269\u56fe") || strings.Contains(text, "\u4ea7\u54c1\u5b9e\u4f53") || strings.Contains(lower, "reference image") || strings.Contains(lower, "product image") || strings.Contains(lower, "img_0")
+	return hasUpload && hasMissing && hasReference
 }
 
 func imageToolFailure(message map[string]any) *APIError {
@@ -115,7 +123,7 @@ func imageToolFailure(message map[string]any) *APIError {
 	for _, part := range array(content["parts"]) {
 		text.WriteString(str(part))
 	}
-	if !imageTargetMissingText.MatchString(text.String()) {
+	if !imageTargetMissingText.MatchString(text.String()) && !(role == "assistant" && assistantMissingNumberedImage(text.String())) {
 		return nil
 	}
 	err := Err(400, "image_target_missing", imageTargetMissingMessage)

@@ -14,7 +14,7 @@ func TestConsoleRequestKindAndModelQuery(t *testing.T) {
 	if err != nil || q.Search != "GPT-6" || q.Kind != "text" {
 		t.Fatal("lost model/type query", q, err)
 	}
-	for _, format := range []string{"json", "text"} {
+	for _, format := range []string{"json", "text", "mp3", "opus", "aac", "flac", "wav", "pcm"} {
 		q, err := readConsoleQuery(httptest.NewRequest("GET", "/admin/requests?request_kind=audio&response_format="+format, nil))
 		if err != nil || q.Kind != "audio" || q.Format != format {
 			t.Fatal(q, err)

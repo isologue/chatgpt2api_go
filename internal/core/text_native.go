@@ -535,6 +535,11 @@ func (n *Native) Text(ctx context.Context, a Account, in textInput, stages map[s
 	}
 	s := n.session(a)
 	defer s.close()
+	return n.textWithSession(ctx, s, in, stages, emit)
+}
+
+// TTS 的建消息与朗读必须复用同一账号、代理及会话指纹。
+func (n *Native) textWithSession(ctx context.Context, s *session, in textInput, stages map[string]float64, emit func(string) error) (textResult, error) {
 	headers, err := s.requirements(ctx, stages)
 	if err != nil {
 		return textResult{}, err
@@ -562,7 +567,7 @@ func (n *Native) Text(ctx context.Context, a Account, in textInput, stages map[s
 		messages := array(payload["messages"])
 		obj(messages[len(messages)-1])["metadata"] = map[string]any{"system_hints": []string{"search"}}
 	}
-	start = time.Now()
+	start := time.Now()
 	state, err := s.textStream(ctx, route, payload, headers, emit)
 	n.measure(stages, "文本生成流", start)
 	if err != nil {

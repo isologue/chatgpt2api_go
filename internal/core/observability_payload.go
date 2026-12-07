@@ -127,6 +127,9 @@ func (a *API) logRejectedRequest(r *http.Request, c *wireCapture) {
 		req.requestKind = "audio"
 		if req.Model == "" {
 			req.Model = "gpt-transcribe"
+			if r.URL.Path == "/v1/audio/speech" {
+				req.Model = "gpt-tts"
+			}
 		}
 	}
 	if req.Model == "" {

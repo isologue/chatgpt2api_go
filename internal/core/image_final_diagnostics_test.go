@@ -20,6 +20,25 @@ func finalDiagnosticMessage(text string) map[string]any {
 	return m
 }
 
+func TestAssistantNumberedMissingReferenceIsNonRetryable(t *testing.T) {
+	for _, text := range []string{
+		"\u76ee\u524d\u53ea\u6536\u5230 img_04\uff08\u884c\u4e1a\u573a\u666f\u53c2\u8003\u56fe\uff09\uff0c\u5c1a\u672a\u6536\u5230\u5fc5\u9700\u7684 img_02\uff08\u9ed1\u8272\u538b\u63a5\u5de5\u5177\u4ea7\u54c1\u5b9e\u4f53\u53c2\u8003\u56fe\uff09\u3002\u8bf7\u8865\u5145\u4e0a\u4f20 img_02\u3002",
+		"\u76ee\u524d\u6536\u5230\u7684\u662f img_04\uff0c\u5176\u4e2d\u6ca1\u6709\u9ed1\u8272\u538b\u63a5\u5de5\u5177\u672c\u4f53\u3002\u8bf7\u5148\u4e0a\u4f20 img_02\uff1a\u9ed1\u8272\u538b\u63a5\u5de5\u5177\u4ea7\u54c1\u5b9e\u4f53\u53c2\u8003\u56fe\u3002",
+		"\u76ee\u524d\u53ea\u6536\u5230 img_04\uff0c\u5c1a\u672a\u6536\u5230\u5fc5\u9700\u7684 img_06 \u6298\u53e0\u6905\u4ea7\u54c1\u5b9e\u4f53\u53c2\u8003\u56fe\u3002\u8bf7\u4e0a\u4f20 img_06\u3002",
+	} {
+		msg := finalDiagnosticMessage(text)
+		err := imageToolFailure(msg)
+		if err == nil || err.Status != 400 || err.Code != "image_target_missing" || err.Retry || err.Penalty != 0 {
+			t.Fatalf("stream diagnostic was not classified as input error: %+v", err)
+		}
+		obj(msg["metadata"])["is_error"] = true
+		err = matchingTaskError(map[string]any{"conversation_id": "current", "image_gen_message": msg}, "current")
+		if err == nil || err.Status != 400 || err.Code != "image_target_missing" || err.Retry || err.Penalty != 0 {
+			t.Fatalf("task diagnostic would trigger retry or penalty: %+v", err)
+		}
+	}
+}
+
 func TestAssistantQuotaObservedVariants(t *testing.T) {
 	for _, text := range []string{
 		"目前你已达到图片生成次数上限，暂时无法生成这张图片。",

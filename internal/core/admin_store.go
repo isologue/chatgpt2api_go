@@ -177,12 +177,12 @@ func (s *Postgres) AccountIDs(ctx context.Context, after string, limit int) ([]s
 	return ids, rows.Err()
 }
 func (s *Postgres) AccountIDsMatching(ctx context.Context, after string, limit int, search, status string) ([]string, error) {
-	args := []any{after, search, status, limit, selectionGroup(ctx)}
+	args := []any{after, accountSearchPattern(search), status, limit, selectionGroup(ctx)}
 	importClause := accountImportSQL(selectedAccountImportRange(ctx), &args)
 	route, plan := selectedAccountRouting(ctx)
 	routeArg, planArg := len(args)+1, len(args)+2
 	args = append(args, route, plan)
-	rows, err := s.db.Query(ctx, fmt.Sprintf(`SELECT id FROM core_accounts WHERE id>$1 AND ($2='' OR COALESCE(data->>'email','') ILIKE '%'||$2||'%' OR id ILIKE '%'||$2||'%')`+availabilitySQL("3")+accountGroupSQL(selectionGroup(ctx), "5")+importClause+` AND ($%d='' OR COALESCE(NULLIF(data->>'route',''),'web')=$%d) AND ($%d='' OR COALESCE(data->>'plan','')=$%d) ORDER BY id LIMIT $4`, routeArg, routeArg, planArg, planArg), args...)
+	rows, err := s.db.Query(ctx, fmt.Sprintf(`SELECT id FROM core_accounts WHERE id>$1 AND ($2='' OR COALESCE(data->>'email','') ILIKE $2 OR id ILIKE $2)`+availabilitySQL("3")+accountGroupSQL(selectionGroup(ctx), "5")+importClause+` AND ($%d='' OR COALESCE(NULLIF(data->>'route',''),'web')=$%d) AND ($%d='' OR COALESCE(data->>'plan','')=$%d) ORDER BY id LIMIT $4`, routeArg, routeArg, planArg, planArg), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -197,14 +197,21 @@ func (s *Postgres) AccountIDsMatching(ctx context.Context, after string, limit i
 	}
 	return ids, rows.Err()
 }
+func accountSearchPattern(search string) string {
+	if search == "" {
+		return ""
+	}
+	return "%" + search + "%"
+}
+
 func (s *Postgres) AccountCountMatching(ctx context.Context, search, status string) (int, error) {
-	args := []any{search, status, selectionGroup(ctx)}
+	args := []any{accountSearchPattern(search), status, selectionGroup(ctx)}
 	importClause := accountImportSQL(selectedAccountImportRange(ctx), &args)
 	route, plan := selectedAccountRouting(ctx)
 	routeArg, planArg := len(args)+1, len(args)+2
 	args = append(args, route, plan)
 	var count int
-	err := s.db.QueryRow(ctx, fmt.Sprintf(`SELECT count(*) FROM core_accounts WHERE ($1='' OR COALESCE(data->>'email','') ILIKE '%'||$1||'%' OR id ILIKE '%'||$1||'%')`+availabilitySQL("2")+accountGroupSQL(selectionGroup(ctx), "3")+importClause+` AND ($%d='' OR COALESCE(NULLIF(data->>'route',''),'web')=$%d) AND ($%d='' OR COALESCE(data->>'plan','')=$%d)`, routeArg, routeArg, planArg, planArg), args...).Scan(&count)
+	err := s.db.QueryRow(ctx, fmt.Sprintf(`SELECT count(*) FROM core_accounts WHERE ($1='' OR COALESCE(data->>'email','') ILIKE $1 OR id ILIKE $1)`+availabilitySQL("2")+accountGroupSQL(selectionGroup(ctx), "3")+importClause+` AND ($%d='' OR COALESCE(NULLIF(data->>'route',''),'web')=$%d) AND ($%d='' OR COALESCE(data->>'plan','')=$%d)`, routeArg, routeArg, planArg, planArg), args...).Scan(&count)
 	return count, err
 }
 func (s *Postgres) DeleteManagedAccounts(ctx context.Context, ids []string) ([]string, error) {

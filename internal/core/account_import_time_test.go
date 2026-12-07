@@ -142,8 +142,27 @@ func TestPostgresAccountImportTimeAndFilteredActions(t *testing.T) {
 	if count, err := s.AccountCountMatching(scoped, "", "enabled"); err != nil || count != 2 {
 		t.Fatal("count differs from list", count, err)
 	}
+	if count, err := s.AccountCountMatching(scoped, accounts[0].Email, "enabled"); err != nil || count != 1 {
+		t.Fatal("search count differs from list", count, err)
+	}
 	if matches, err := s.AccountIDsMatching(scoped, "", 100, "", "enabled"); err != nil || len(matches) != 2 {
 		t.Fatal("all-matching selection differs", matches, err)
+	}
+	if matches, err := s.AccountIDsMatching(scoped, "", 100, accounts[0].Email, "enabled"); err != nil || len(matches) != 1 || matches[0] != accounts[0].ID {
+		t.Fatal("search selection differs from count", matches, err)
+	}
+	if err = s.SetAccountEnabled(ctx, accounts[4].ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec(ctx, "UPDATE core_accounts SET group_id='ungrouped' WHERE id=$1", accounts[4].ID); err != nil {
+		t.Fatal(err)
+	}
+	disabledUngrouped := withAccountQuery(ctx, consoleQuery{Status: "disabled", GroupID: "ungrouped"})
+	if count, err := s.AccountCountMatching(disabledUngrouped, "", "disabled"); err != nil || count != 1 {
+		t.Fatal("disabled ungrouped count", count, err)
+	}
+	if matches, err := s.AccountIDsMatching(disabledUngrouped, "", 100, "", "disabled"); err != nil || len(matches) != 1 || matches[0] != accounts[4].ID {
+		t.Fatal("disabled ungrouped selection", matches, err)
 	}
 	var exported bytes.Buffer
 	if err = s.ExportAccounts(context.WithValue(ctx, exportSelectionKey{}, rangeQ), &exported); err != nil {

@@ -320,7 +320,7 @@ python3 scripts/backup.py restore --directory /your/backup/path/new-backup --pro
 
 ## 语音转文字（STT）
 
-`POST /v1/audio/transcriptions` 支持 multipart 上传 `file`，也支持 JSON 传入 `file_url`、`audio_url`、`url` 或 `file` 公网音频地址。服务端下载后通过 Web 账号上传至转写上游，返回 JSON 或纯文本。参数示例、共享并发/超时配置及错误码见 [STT 接口说明](docs/audio-stt.md)。TTS 语音合成与音频翻译仍暂未接通。
+`POST /v1/audio/transcriptions` 支持 multipart 上传 `file`，也支持 JSON 传入 `file_url`、`audio_url`、`url` 或 `file` 公网音频地址。服务端下载后通过 Web 账号上传至转写上游，返回 JSON 或纯文本。参数示例、共享并发/超时配置及错误码见 [STT 接口说明](docs/audio-stt.md)。TTS 语音合成 `POST /v1/audio/speech` 已接通，返回音频二进制，参见 [TTS 接口说明](docs/audio-tts.md)。音频翻译仍暂未接通。
 
 
 ## Codex 图片尺寸与比例

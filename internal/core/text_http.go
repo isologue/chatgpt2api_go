@@ -81,7 +81,7 @@ func (e *Engine) runTextOperation(ctx context.Context, req Request, selector Acc
 	if !e.textSlots.TryAcquire() {
 		release()
 		e.admission.RUnlock()
-		return result, Err(429, "text_concurrency_full", "聊天、搜索与语音转写并发已满")
+		return result, Err(429, "text_concurrency_full", "聊天、搜索与语音处理并发已满")
 	}
 	e.wg.Add(1)
 	e.admission.RUnlock()
@@ -166,7 +166,7 @@ func (e *Engine) runTextOperation(ctx context.Context, req Request, selector Acc
 func operationAPIError(ctx context.Context, kind string, err error) *APIError {
 	ae := textAPIError(ctx, err)
 	if kind == "audio" && ae.Code == "text_timeout" {
-		return Err(504, "audio_timeout", "语音转写请求总预算已耗尽")
+		return Err(504, "audio_timeout", "语音处理请求总预算已耗尽")
 	}
 	return ae
 }

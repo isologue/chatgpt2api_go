@@ -79,4 +79,4 @@ curl.exe "http://127.0.0.1:9080/v1/audio/transcriptions" `
 
 ## 当前能力边界
 
-本次接通的是 STT 语音转文字。TTS `/v1/audio/speech` 仍为占位接口，返回 `501 audio_upstream_unavailable`；`/v1/audio/translations` 暂不支持，返回 `501 audio_translation_unavailable`，不会将原语言转写冒充翻译结果。
+STT 语音转文字已接通；TTS 语音合成也已接通，见 [语音合成接口](audio-tts.md)。`/v1/audio/translations` 暂不支持，返回 `501 audio_translation_unavailable`，不会将原语言转写冒充翻译结果。
