@@ -45,14 +45,18 @@ func TestImageTargetMissingClassification(t *testing.T) {
 				}
 				return
 			}
-			if err == nil || err.Status != 400 || err.Code != "image_target_missing" || err.Message != imageTargetMissingMessage || err.Retry || err.Penalty != 0 || err.Cooldown != 0 || err.Invalidate {
+			wantMessage := imageTargetMissingMessage
+			if tc.role == "assistant" {
+				wantMessage += imageTargetMissingExplanationSeparator + tc.text
+			}
+			if err == nil || err.Status != 400 || err.Code != "image_target_missing" || err.Message != wantMessage || err.Retry || err.Penalty != 0 || err.Cooldown != 0 || err.Invalidate {
 				t.Fatalf("wrong error/account action: %+v", err)
 			}
 			if !strings.Contains(string(err.rawResponse), tc.text) {
 				t.Fatal("lost original tool response")
 			}
 			public := callerFacingError(err)
-			if public.Status != 400 || public.Code != "image_generation_failed" || public.Message != imageTargetMissingMessage || err.Code != "image_target_missing" {
+			if public.Status != 400 || public.Code != "image_generation_failed" || public.Message != wantMessage || err.Code != "image_target_missing" {
 				t.Fatalf("public/internal separation: %+v %+v", public, err)
 			}
 		})
@@ -73,9 +77,18 @@ func TestImageTargetMissingClassification(t *testing.T) {
 }
 
 func TestImageTargetMissingHTTPStopsRetryAndPreservesAccount(t *testing.T) {
-	for _, source := range []string{"stream", "conversation", "task"} {
+	for _, source := range []string{"stream", "conversation", "task", "assistant-stream", "assistant-conversation", "assistant-task"} {
 		for _, async := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/async=%v", source, async), func(t *testing.T) {
+				transport := strings.TrimPrefix(source, "assistant-")
+				targetText, rawNeedle := missingTargetFixture, "no usable image target"
+				makeMessage := missingTargetMessage
+				wantMessage := imageTargetMissingMessage
+				if strings.HasPrefix(source, "assistant-") {
+					targetText, rawNeedle = missingReferenceExplanationFixture, "img_06"
+					makeMessage = finalDiagnosticMessage
+					wantMessage += imageTargetMissingExplanationSeparator + targetText
+				}
 				c := testConfig(t)
 				c.PollTimeout = 2 * time.Second
 				var starts, polls atomic.Int64
@@ -85,29 +98,29 @@ func TestImageTargetMissingHTTPStopsRetryAndPreservesAccount(t *testing.T) {
 						starts.Add(1)
 						w.Header().Set("Content-Type", "text/event-stream")
 						fmt.Fprint(w, "data: {\"conversation_id\":\"target-test\"}\n\n")
-						if source == "stream" {
+						if transport == "stream" {
 							// Both a partial message and its final replacement must be handled.
-							partial := missingTargetMessage(missingTargetFixture)
+							partial := makeMessage(targetText)
 							partial["status"] = "in_progress"
 							raw, _ := json.Marshal(map[string]any{"message": partial})
 							fmt.Fprintf(w, "data: %s\n\n", raw)
-							raw, _ = json.Marshal(map[string]any{"message": missingTargetMessage(missingTargetFixture)})
+							raw, _ = json.Marshal(map[string]any{"message": makeMessage(targetText)})
 							fmt.Fprintf(w, "data: %s\n\n", raw)
 						}
 						io.WriteString(w, "data: [DONE]\n\n")
 						return true
 					case "/backend-api/conversation/target-test":
 						polls.Add(1)
-						if source == "conversation" {
-							sendJSON(w, 200, map[string]any{"message": missingTargetMessage(missingTargetFixture)})
+						if transport == "conversation" {
+							sendJSON(w, 200, map[string]any{"message": makeMessage(targetText)})
 						} else {
 							sendJSON(w, 200, map[string]any{})
 						}
 						return true
 					case "/backend-api/tasks":
 						polls.Add(1)
-						if source == "task" {
-							sendJSON(w, 200, map[string]any{"tasks": []any{map[string]any{"conversation_id": "target-test", "image_gen_message": missingTargetMessage(missingTargetFixture)}}})
+						if transport == "task" {
+							sendJSON(w, 200, map[string]any{"tasks": []any{map[string]any{"conversation_id": "target-test", "image_gen_message": makeMessage(targetText)}}})
 						} else {
 							sendJSON(w, 200, map[string]any{})
 						}
@@ -153,7 +166,7 @@ func TestImageTargetMissingHTTPStopsRetryAndPreservesAccount(t *testing.T) {
 				if err := json.Unmarshal(response.Body.Bytes(), &public); err != nil {
 					t.Fatal(err)
 				}
-				if obj(public["error"])["message"] != imageTargetMissingMessage {
+				if obj(public["error"])["message"] != wantMessage {
 					t.Fatalf("public response: %s", response.Body.String())
 				}
 				var attempts []Attempt
@@ -162,13 +175,13 @@ func TestImageTargetMissingHTTPStopsRetryAndPreservesAccount(t *testing.T) {
 				case <-time.After(3 * time.Second):
 					t.Fatal("log not persisted")
 				}
-				if starts.Load() != 1 || len(attempts) != 1 || attempts[0].Code != "image_target_missing" || !strings.Contains(attempts[0].RawResponse, "no usable image target") {
+				if starts.Load() != 1 || len(attempts) != 1 || attempts[0].Code != "image_target_missing" || !strings.Contains(attempts[0].RawResponse, rawNeedle) {
 					t.Fatalf("retry or lost error: starts=%d attempts=%+v", starts.Load(), attempts)
 				}
-				if source == "stream" && (polls.Load() != 0 || attempts[0].Diagnostics.Poll != nil) {
+				if transport == "stream" && (polls.Load() != 0 || attempts[0].Diagnostics.Poll != nil) {
 					t.Fatal("definite stream failure still polled")
 				}
-				if source != "stream" && attempts[0].Diagnostics.Poll.DurationMS >= 1000 {
+				if transport != "stream" && attempts[0].Diagnostics.Poll.DurationMS >= 1000 {
 					t.Fatal("definite poll failure waited for timeout")
 				}
 				account, ok := e.Pool.Get(attempts[0].AccountID)

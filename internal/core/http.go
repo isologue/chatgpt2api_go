@@ -415,6 +415,11 @@ func callerFacingError(e *APIError) *APIError {
 		public.Status = http.StatusBadRequest
 		public.Code = "image_generation_failed"
 		public.Message = imageTargetMissingMessage
+		// 新任务已保存经过可见性检查的完整说明；旧任务没有说明时保留统一提示。
+		prefix := imageTargetMissingMessage + imageTargetMissingExplanationSeparator
+		if detail, ok := strings.CutPrefix(e.Message, prefix); ok && strings.TrimSpace(detail) != "" {
+			public.Message = e.Message
+		}
 		return &public
 	}
 	if e.Code == "image_total_timeout" {

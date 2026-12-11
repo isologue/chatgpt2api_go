@@ -121,7 +121,7 @@ func (a *API) replayGeneration(w http.ResponseWriter, r *http.Request, t Task) {
 			if t.Error == nil {
 				t.Error = Err(502, "image_failed", "图片任务失败")
 			}
-			sendError(w, t.Error)
+			sendError(w, callerFacingError(t.Error))
 			return
 		}
 		select {

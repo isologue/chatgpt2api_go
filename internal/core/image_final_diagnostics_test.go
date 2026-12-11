@@ -202,7 +202,7 @@ func TestAssistantDeltaDiagnosticEndToEnd(t *testing.T) {
 					t.Fatalf("missing target retried: %v %+v", result.err, attempts)
 				}
 				public := callerFacingError(AsError(result.err))
-				if public.Status != 400 || public.Message != imageTargetMissingMessage {
+				if public.Status != 400 || !strings.HasPrefix(public.Message, imageTargetMissingMessage+imageTargetMissingExplanationSeparator) {
 					t.Fatal(public)
 				}
 			} else {

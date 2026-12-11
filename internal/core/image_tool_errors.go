@@ -66,6 +66,7 @@ func imageToolRateLimit(message map[string]any) *APIError {
 }
 
 const imageTargetMissingMessage = "未获取到提示词要求的参考图，请再次上传参考图后重试"
+const imageTargetMissingExplanationSeparator = "\n\n上游说明：\n"
 
 // 仅匹配明确缺少图片目标的工具诊断；普通助手回复、提示词和进行中的片段不参与分类。
 var imageTargetMissingText = regexp.MustCompile(`(?i)\bno\s+(?:usable|available|valid)\s+(?:image(?:\s+(?:edit|editing))?\s+target|reference\s+image|input\s+image)s?\b|\b(?:cannot|could not|unable to)\s+(?:find|locate|access)\s+(?:the\s+|a\s+|any\s+)?(?:reference|input|original)\s+image\b|(?:未找到|未获取到|无法找到|无法获取|没有)(?:任何)?(?:可用的?)?(?:图片编辑目标|图像编辑目标|参考图(?:片|像)?|原始图(?:片|像)?)`)
@@ -114,6 +115,19 @@ func assistantMissingNumberedImage(text string) bool {
 	return hasUpload && hasMissing && hasReference
 }
 
+// 说明随现有 Message 持久化，确保异步查询、重启及幂等重放不依赖临时原始响应。
+// 只附加 assistant 最终可见的文本，不向调用方透传工具诊断、隐藏推理或内部元数据。
+func imageTargetMissingError(message map[string]any) *APIError {
+	err := Err(400, "image_target_missing", imageTargetMissingMessage)
+	if str(obj(message["content"])["content_type"]) == "text" {
+		if text := strings.TrimSpace(visibleText(message)); text != "" && text != imageTargetMissingMessage {
+			err.Message += imageTargetMissingExplanationSeparator + text
+		}
+	}
+	err.rawResponse, err.rawResponseTruncated = boundedRawResponse(compactJSON(message))
+	return err
+}
+
 func imageToolFailure(message map[string]any) *APIError {
 	if err := imageToolRateLimit(message); err != nil {
 		return err
@@ -123,9 +137,7 @@ func imageToolFailure(message map[string]any) *APIError {
 		if !assistantImageTargetMissing(message) {
 			return nil
 		}
-		err := Err(400, "image_target_missing", imageTargetMissingMessage)
-		err.rawResponse, err.rawResponseTruncated = boundedRawResponse(compactJSON(message))
-		return err
+		return imageTargetMissingError(message)
 	}
 	// 当前图片链路内按角色、完成状态和明确诊断识别。
 	// author.name 可能是 t2uay3k.sj1i4kz 等动态别名，不能用名称排除实际图片工具。
@@ -151,9 +163,7 @@ func imageToolFailure(message map[string]any) *APIError {
 	if !imageTargetMissingText.MatchString(text.String()) && !(role == "assistant" && assistantMissingNumberedImage(text.String())) {
 		return nil
 	}
-	err := Err(400, "image_target_missing", imageTargetMissingMessage)
-	err.rawResponse, err.rawResponseTruncated = boundedRawResponse(compactJSON(message))
-	return err
+	return imageTargetMissingError(message)
 }
 
 // SSE 的 HTTP 200 不能代表业务成功：错误可能位于事件信封或 v/metadata。
