@@ -19,6 +19,7 @@ type Request struct {
 	apiGroupID                 string
 	keyConcurrency             int
 	idemScope, idemFingerprint string
+	inputDownloads             []InputDownloadDiagnostics
 	inputs                     []editInput
 	masks                      []editInput
 	cleanup                    func()

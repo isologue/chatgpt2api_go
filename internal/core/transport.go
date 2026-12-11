@@ -307,6 +307,23 @@ func rateLimitCooldown(data map[string]any, raw []byte, headers ...http.Header) 
 	if reason == "" {
 		reason = "upstream_rate_limit"
 	}
+	now := time.Now()
+	if len(headers) > 0 {
+		if retryAfter := strings.TrimSpace(headers[0].Get("Retry-After")); retryAfter != "" {
+			if seconds, err := strconv.Atoi(retryAfter); err == nil && seconds > 0 {
+				return time.Duration(seconds)*time.Second + time.Minute, "retry-after", reason, message
+			}
+			if retryAt, err := stdhttp.ParseTime(retryAfter); err == nil {
+				cooldown := retryAt.Sub(now)
+				if cooldown > 0 {
+					return cooldown + time.Minute, "retry-after", reason, message
+				}
+			}
+		}
+	}
+	if retryAt, source, ok := rateLimitMessageTime(message, now); ok {
+		return retryAt.Sub(now) + time.Minute, source, reason, message
+	}
 	if match := rateLimitDurationPattern.FindStringSubmatch(message); len(match) == 3 {
 		value, _ := strconv.Atoi(match[1])
 		unit := strings.ToLower(match[2])
@@ -332,19 +349,7 @@ func rateLimitCooldown(data map[string]any, raw []byte, headers ...http.Header) 
 		unit := map[string]time.Duration{"second": time.Second, "minute": time.Minute, "hour": time.Hour, "day": 24 * time.Hour}[strings.ToLower(match[1])]
 		return unit + time.Minute, "message", reason, message
 	}
-	if len(headers) > 0 {
-		if retryAfter := strings.TrimSpace(headers[0].Get("Retry-After")); retryAfter != "" {
-			if seconds, err := strconv.Atoi(retryAfter); err == nil && seconds > 0 {
-				return time.Duration(seconds)*time.Second + time.Minute, "retry-after", reason, message
-			}
-			if retryAt, err := stdhttp.ParseTime(retryAfter); err == nil {
-				cooldown := time.Until(retryAt)
-				if cooldown > 0 {
-					return cooldown + time.Minute, "retry-after", reason, message
-				}
-			}
-		}
-	}
+
 	return time.Minute, "default", reason, message
 }
 

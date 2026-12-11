@@ -13,6 +13,7 @@ import (
 )
 
 func (a *API) registerAccountOAuth(m *http.ServeMux) {
+	a.registerPasswordLogin(m)
 	m.HandleFunc("POST /admin/accounts/oauth/start", a.admin(a.startAccountOAuth))
 	m.HandleFunc("POST /admin/accounts/oauth/finish", a.admin(a.finishAccountOAuth))
 	m.HandleFunc("DELETE /admin/accounts/oauth/{id}", a.admin(a.cancelAccountOAuth))

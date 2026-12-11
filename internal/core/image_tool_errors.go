@@ -73,17 +73,42 @@ var imageTargetMissingText = regexp.MustCompile(`(?i)\bno\s+(?:usable|available|
 var assistantMissingImageRequest = regexp.MustCompile(`(?i)^(?:请(?:重新|再次)?上传[^。！？\n]{0,100}(?:原始[^。！？\n]{0,20}图(?:片)?|原图|参考图(?:片)?)|please (?:re[- ]?upload|upload again)[^.!?\n]{0,100}(?:original|reference|input) image)`)
 var assistantMissingImageReason = regexp.MustCompile(`(?i)(?:目前|现在|当前)?(?:没有|尚未|未能|未)收到[^。！？\n]{0,45}(?:原图|原始[^。！？\n]{0,15}图(?:片)?|参考图(?:片)?)|目前(?:无法确认原图|无法[^。！？\n]{0,30}(?:原图|参考图))|(?:i (?:have not|haven't|haven’t) received|i (?:cannot|can't|can’t) access)[^.!?\n]{0,60}(?:original|reference|input) image`)
 
+// 有些上游回复会说明参考图里只有原材料、缺少完整成品，并要求补传成品图，
+// 而不是直接说“没有收到参考图”。这种同样是缺少可用目标，不应按账号生成失败切号扣分。
+var assistantIncompleteReferenceDescription = regexp.MustCompile(`(?i)(?:仅|只)(?:展示|显示|包含|提供|呈现).{0,120}(?:没有|并非|不是|缺少|未包含|未提供).{0,50}(?:完整|成品).{0,50}(?:成品|产品|商品|参考图|图片|照片|实物)|(?:only|just)\s+(?:shows?|contains?|depicts?).{0,120}(?:does not|doesn't|not|without|missing).{0,50}(?:complete|finished).{0,50}(?:product|reference image)`)
+var assistantRequestCompleteReference = regexp.MustCompile(`(?i)(?:请|建议|需要).{0,50}(?:补充上传|重新上传|再次上传|上传).{0,100}(?:完整|成品).{0,50}(?:成品|产品|商品|参考图|图片|照片|实物)|please.{0,40}(?:upload|re[- ]?upload).{0,100}(?:complete|finished).{0,50}(?:product|reference image)`)
+
 func assistantImageTargetMissing(message map[string]any) bool {
 	if str(message["status"]) != "finished_successfully" || str(obj(message["content"])["content_type"]) != "text" {
 		return false
 	}
-	text := strings.TrimSpace(visibleText(message))
-	return assistantMissingImageRequest.MatchString(text) && assistantMissingImageReason.MatchString(text) || assistantMissingNumberedImage(text)
+	text := normalizeMissingImageText(visibleText(message))
+	return assistantMissingImageRequest.MatchString(text) && assistantMissingImageReason.MatchString(text) ||
+		assistantMissingNumberedImage(text) ||
+		assistantIncompleteReferenceDescription.MatchString(text) && assistantRequestCompleteReference.MatchString(text)
+}
+
+func normalizeMissingImageText(text string) string {
+	var visible []string
+	inCode := false
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~") {
+			inCode = !inCode
+			continue
+		}
+		if inCode || strings.HasPrefix(line, ">") || strings.HasPrefix(line, "示例：") || strings.HasPrefix(strings.ToLower(line), "example:") {
+			continue
+		}
+		visible = append(visible, line)
+	}
+	return strings.Join(strings.Fields(strings.NewReplacer("**", "", "__", "", "`", "").Replace(strings.Join(visible, " "))), " ")
 }
 
 func assistantMissingNumberedImage(text string) bool {
+	text = normalizeMissingImageText(text)
 	lower := strings.ToLower(text)
-	hasUpload := strings.Contains(text, "\u8bf7\u4e0a\u4f20") || strings.Contains(text, "\u8bf7\u8865\u5145") || strings.Contains(text, "\u8bf7\u5148\u4e0a\u4f20") || strings.Contains(text, "\u8bf7\u518d\u6b21\u4e0a\u4f20") || strings.Contains(text, "\u8bf7\u91cd\u65b0\u4e0a\u4f20") || strings.Contains(lower, "please upload")
+	hasUpload := strings.Contains(text, "请再上传") || strings.Contains(text, "请补传") || strings.Contains(text, "请补充上传") || strings.Contains(text, "\u8bf7\u4e0a\u4f20") || strings.Contains(text, "\u8bf7\u8865\u5145") || strings.Contains(text, "\u8bf7\u5148\u4e0a\u4f20") || strings.Contains(text, "\u8bf7\u518d\u6b21\u4e0a\u4f20") || strings.Contains(text, "\u8bf7\u91cd\u65b0\u4e0a\u4f20") || strings.Contains(lower, "please upload")
 	hasMissing := strings.Contains(text, "\u5c1a\u672a\u6536\u5230") || strings.Contains(text, "\u672a\u6536\u5230") || strings.Contains(text, "\u6ca1\u6709\u6536\u5230") || strings.Contains(text, "\u7f3a\u5c11") || strings.Contains(text, "\u4ec5\u6536\u5230") || strings.Contains(text, "\u53ea\u6536\u5230") || strings.Contains(text, "\u5176\u4e2d\u6ca1\u6709")
 	hasReference := strings.Contains(text, "\u53c2\u8003\u56fe") || strings.Contains(text, "\u4ea7\u54c1\u56fe") || strings.Contains(text, "\u5b9e\u7269\u56fe") || strings.Contains(text, "\u4ea7\u54c1\u5b9e\u4f53") || strings.Contains(lower, "reference image") || strings.Contains(lower, "product image") || strings.Contains(lower, "img_0")
 	return hasUpload && hasMissing && hasReference

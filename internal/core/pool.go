@@ -2,6 +2,7 @@ package core
 
 import (
 	"container/heap"
+	"encoding/json"
 	"sort"
 	"sync"
 	"time"
@@ -9,6 +10,7 @@ import (
 
 // 仅维护可选号索引，数据库不参与每次选号。锁内不做 I/O、远程校验或日志。
 type entry struct {
+	routingRevision   int64
 	textIndex         int
 	textDelayed, paid bool
 	textSeq           uint64
@@ -185,6 +187,10 @@ func (p *Pool) AcquireWithSelector(exclude map[string]bool, selector AccountSele
 
 // UpdateRouting 修改账号的调度标签，不触发远程校验或 token 刷新。
 func (p *Pool) UpdateRouting(id, route, plan string) Account {
+	return p.updateRoutingFields(id, &route, &plan, 0)
+}
+
+func (p *Pool) updateRoutingFields(id string, route, plan *string, revision int64) Account {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	e := p.all[id]
@@ -192,13 +198,19 @@ func (p *Pool) UpdateRouting(id, route, plan string) Account {
 		return Account{}
 	}
 	p.detach(e)
-	e.a.Route = normalizeAccountRoute(route)
-	e.a.Plan = normalizeAccountPlan(plan)
+	if route != nil {
+		e.a.Route = normalizeAccountRoute(*route)
+	}
+	if plan != nil {
+		e.a.Plan = normalizeAccountPlan(*plan)
+	}
 	e.paid = paidAccount(e.a)
-	e.a.Revision = max(e.a.Revision+1, time.Now().UnixNano())
+	e.a.Revision = max(e.a.Revision+1, revision, time.Now().UnixNano())
+	e.routingRevision = e.a.Revision
 	p.enqueue(e)
 	return e.a
 }
+
 func (p *Pool) Release(id string, err *APIError) Account { return p.release(id, err, true) }
 func (p *Pool) release(id string, err *APIError, image bool) Account {
 	p.mu.Lock()
@@ -314,8 +326,28 @@ func (p *Pool) UpdateCredentials(a Account) Account {
 	defer p.mu.Unlock()
 	if e := p.all[a.ID]; e != nil && !e.deleted {
 		p.detach(e)
+		// Preserve explicit routing edits against an older in-flight refresh.
+		if a.Revision < e.routingRevision {
+			a.Route, a.Plan = e.a.Route, e.a.Plan
+		}
+		if e.a.LastTokenRefreshAt.After(a.LastTokenRefreshAt) {
+			// An information request begun before a login/rotation must not restore old credentials.
+			a.AccessToken, a.RefreshToken, a.IDToken, a.ClientID = e.a.AccessToken, e.a.RefreshToken, e.a.IDToken, e.a.ClientID
+			a.LastTokenRefreshAt, a.LastTokenRefreshError, a.LastTokenRefreshErrorAt = e.a.LastTokenRefreshAt, e.a.LastTokenRefreshError, e.a.LastTokenRefreshErrorAt
+			a.Extra = cloneAccountExtra(a.Extra)
+			if a.Extra == nil {
+				a.Extra = map[string]json.RawMessage{}
+			}
+			for _, key := range []string{"password", "totp_secret", "source", "source_record"} {
+				if value, ok := e.a.Extra[key]; ok {
+					a.Extra[key] = value
+				}
+			}
+		}
+		if a.ClientID != "" {
+			e.a.ClientID = a.ClientID
+		}
 		e.a.AccessToken = a.AccessToken
-		e.paid = paidAccount(e.a)
 		e.a.RefreshToken = a.RefreshToken
 		if a.Route != "" {
 			e.a.Route = normalizeAccountRoute(a.Route)
@@ -353,6 +385,7 @@ func (p *Pool) UpdateCredentials(a Account) Account {
 			p.setHot(e, false, time.Now())
 		}
 		e.a.Revision = max(e.a.Revision+1, time.Now().UnixNano())
+		e.paid = paidAccount(e.a)
 		p.enqueue(e)
 		return e.a
 	}
@@ -568,4 +601,34 @@ func (p *Pool) setHot(e *entry, hot bool, now time.Time) {
 	} else {
 		e.a.HotSince = time.Time{}
 	}
+}
+
+// replaceLoginCredentials preserves live scheduling state and manual enable/group choices.
+func (p *Pool) replaceLoginCredentials(a Account) Account {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	e := p.all[a.ID]
+	if e == nil || e.deleted {
+		return Account{}
+	}
+	p.detach(e)
+	e.a.AccessToken, e.a.RefreshToken, e.a.IDToken, e.a.ClientID = a.AccessToken, a.RefreshToken, a.IDToken, a.ClientID
+	e.a.LastTokenRefreshAt, e.a.LastTokenRefreshError, e.a.LastTokenRefreshErrorAt = a.LastTokenRefreshAt, a.LastTokenRefreshError, a.LastTokenRefreshErrorAt
+	e.a.DeviceID, e.a.UserAgent = a.DeviceID, a.UserAgent
+	if a.Plan != "" {
+		e.a.Plan = normalizeAccountPlan(a.Plan)
+	}
+	e.a.Extra = cloneAccountExtra(e.a.Extra)
+	if e.a.Extra == nil {
+		e.a.Extra = map[string]json.RawMessage{}
+	}
+	for _, key := range []string{"password", "totp_secret", "source", "source_record"} {
+		if value, ok := a.Extra[key]; ok {
+			e.a.Extra[key] = value
+		}
+	}
+	e.paid = paidAccount(e.a)
+	e.a.Revision = max(e.a.Revision+1, time.Now().UnixNano())
+	p.enqueue(e)
+	return e.a
 }

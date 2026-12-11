@@ -78,6 +78,7 @@ ALTER TABLE core_requests ADD COLUMN IF NOT EXISTS queue_ms bigint;
 ALTER TABLE core_requests ADD COLUMN IF NOT EXISTS switch_count int;
 ALTER TABLE core_requests ADD COLUMN IF NOT EXISTS image_count int;
 ALTER TABLE core_requests ADD COLUMN IF NOT EXISTS image_resized boolean;
+ALTER TABLE core_requests ADD COLUMN IF NOT EXISTS input_downloads jsonb;
 ALTER TABLE core_requests ADD COLUMN IF NOT EXISTS api_key_id text NOT NULL DEFAULT '';
 ALTER TABLE core_requests ADD COLUMN IF NOT EXISTS api_key_name text NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS core_requests_key_page ON core_requests(api_key_id,created_at DESC,id DESC);
@@ -100,7 +101,7 @@ ALTER TABLE core_request_payloads ADD COLUMN IF NOT EXISTS request_bytes bigint 
 `
 
 func (s *Postgres) Migrate(ctx context.Context) error {
-	_, err := s.db.Exec(ctx, schema+accountGroupsSchema+accountImportTimeSchema)
+	_, err := s.db.Exec(ctx, schema+accountGroupsSchema+accountImportTimeSchema+accountLoginSchema)
 	return err
 }
 
@@ -245,7 +246,7 @@ type batchLogStore interface {
 	LogBatch(context.Context, []requestLog) error
 }
 
-const requestLogInsert = "INSERT INTO core_requests(id,created_at,started_at,finished_at,queue_ms,switch_count,image_count,model,is_async,response_format,status,duration_ms,attempts,error,api_key_id,api_key_name,upstream_model,request_kind,image_resized) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)"
+const requestLogInsert = "INSERT INTO core_requests(id,created_at,started_at,finished_at,queue_ms,switch_count,image_count,model,is_async,response_format,status,duration_ms,attempts,error,api_key_id,api_key_name,upstream_model,request_kind,image_resized,input_downloads) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)"
 
 // 新日志使用入口类型；兼容直接调用 Store.Log 的旧调用与扩展。
 func requestLogKind(id string, r Request) string {
@@ -270,6 +271,13 @@ func requestLogValues(l requestLog) (any, error) {
 	a, err := json.Marshal(l.attempts)
 	if err != nil {
 		return nil, err
+	}
+	var inputDownloads []byte
+	if len(l.req.inputDownloads) > 0 {
+		inputDownloads, err = json.Marshal(l.req.inputDownloads)
+		if err != nil {
+			return nil, err
+		}
 	}
 	var eb []byte
 	status := "succeeded"
@@ -301,7 +309,7 @@ func requestLogValues(l requestLog) (any, error) {
 	if l.err == nil {
 		images = l.req.N
 	}
-	return []any{l.id, timing.Finished, started, timing.Finished, timing.QueueMS, switches, images, l.req.Model, l.req.Async, l.req.Format, status, l.duration.Milliseconds(), a, eb, l.req.apiKeyID, l.req.apiKeyName, l.req.UpstreamModel, requestLogKind(l.id, l.req), imageResizeSummary(l.attempts)}, nil
+	return []any{l.id, timing.Finished, started, timing.Finished, timing.QueueMS, switches, images, l.req.Model, l.req.Async, l.req.Format, status, l.duration.Milliseconds(), a, eb, l.req.apiKeyID, l.req.apiKeyName, l.req.UpstreamModel, requestLogKind(l.id, l.req), imageResizeSummary(l.attempts), inputDownloads}, nil
 }
 
 func (s *Postgres) Log(ctx context.Context, id string, r Request, attempts []Attempt, e *APIError, d time.Duration) error {

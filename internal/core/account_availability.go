@@ -9,9 +9,10 @@ import (
 )
 
 type accountAvailability struct {
-	Status     string
-	Reason     string
-	RecoveryAt time.Time
+	Status            string
+	Reason            string
+	RecoveryAt        time.Time
+	RecoveryPrecision string
 }
 
 func accountAvailabilityFor(a Account, now time.Time) accountAvailability {
@@ -20,6 +21,7 @@ func accountAvailabilityFor(a Account, now time.Time) accountAvailability {
 		"available_at":       a.AvailableAt,
 		"rate_limited_until": a.RateLimitedUntil,
 		"rate_limit_reason":  a.RateLimitReason,
+		"rate_limit_source":  a.RateLimitSource,
 		"rate_limit_message": a.RateLimitMessage,
 		"quota":              a.Quota,
 		"quota_reset_at":     a.QuotaResetAt,
@@ -44,7 +46,11 @@ func accountAvailabilityFromFields(fields map[string]any, now time.Time) account
 		if quotaCooling && quotaResetAt.After(now) {
 			recoveryAt = maxTime(recoveryAt, quotaResetAt)
 		}
-		return accountAvailability{Status: "rate_limited", Reason: firstString(fields["rate_limit_reason"], fields["rate_limit_message"], "上游限流"), RecoveryAt: recoveryAt}
+		precision := "time"
+		if str(fields["rate_limit_source"]) == "message-date" && recoveryAt.Equal(rateLimitedUntil) {
+			precision = "date"
+		}
+		return accountAvailability{RecoveryPrecision: precision, Status: "rate_limited", Reason: firstString(fields["rate_limit_reason"], fields["rate_limit_message"], "上游限流"), RecoveryAt: recoveryAt}
 	}
 	if quotaCooling || availableAt.After(now) {
 		reason := firstString(fields["last_error_code"], "临时退避")

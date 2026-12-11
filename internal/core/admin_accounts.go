@@ -23,6 +23,7 @@ type adminJobError struct {
 	Message   string `json:"message"`
 }
 type adminJob struct {
+	Waiting        int             `json:"waiting,omitempty"`
 	GroupID        string          `json:"group_id,omitempty"`
 	SourceGroupID  string          `json:"source_group_id,omitempty"`
 	PushKeyID      string          `json:"push_key_id,omitempty"`
@@ -66,6 +67,7 @@ type filteredAccountManager interface {
 
 func (a *API) registerAccountManagement(m *http.ServeMux) {
 	m.HandleFunc("POST /admin/accounts/import", a.admin(a.importAccounts))
+	m.HandleFunc("POST /admin/accounts/import/preview", a.admin(a.previewAccountImport))
 	a.registerAccountPush(m)
 	a.registerAccountGroups(m)
 	a.registerAccountOAuth(m)
@@ -73,6 +75,8 @@ func (a *API) registerAccountManagement(m *http.ServeMux) {
 	m.HandleFunc("POST /admin/accounts/verify", a.admin(a.verifyAccounts))
 	m.HandleFunc("POST /admin/accounts/refresh-token", a.admin(a.verifyAccounts))
 	m.HandleFunc("POST /admin/accounts/delete", a.admin(a.deleteAccounts))
+	m.HandleFunc("POST /admin/accounts/routing", a.admin(a.updateAccountsRouting))
+	m.HandleFunc("POST /admin/accounts/enabled", a.admin(a.updateAccountsEnabled))
 	m.HandleFunc("PATCH /admin/accounts/{id}", a.admin(a.setAccountEnabled))
 	m.HandleFunc("DELETE /admin/accounts/{id}", a.admin(a.deleteAccount))
 	m.HandleFunc("GET /admin/jobs", a.admin(a.listAdminJobs))
@@ -410,6 +414,11 @@ func (a *API) saveJob(s accountManager, j *adminJob) bool {
 	return true
 }
 func (a *API) importAccounts(w http.ResponseWriter, r *http.Request) {
+	route, err := importRouteOverride(r.URL.Query().Get("route"))
+	if err != nil {
+		sendError(w, AsError(err))
+		return
+	}
 	s, ok := a.manager(w)
 	if !ok {
 		return
@@ -430,6 +439,7 @@ func (a *API) importAccounts(w http.ResponseWriter, r *http.Request) {
 		sendError(w, AsError(err))
 		return
 	}
+	f.route = route
 	f.scope = &accountImportScope{}
 	groupID := r.URL.Query().Get("group_id")
 	if groupID != "" {
@@ -550,6 +560,9 @@ func (a *API) runAccountImport(s accountManager, f *accountImportFile, j *adminJ
 				j.Errors[len(j.Errors)-1].Kind = "account"
 			}
 		} else {
+			if f.route != "" {
+				account.Route = f.route
+			}
 			batch = append(batch, account)
 		}
 		if index%100 == 0 {

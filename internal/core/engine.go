@@ -77,8 +77,11 @@ type Engine struct {
 	logQueueFull    atomic.Int64
 	logActive       atomic.Int64
 	importBusy      atomic.Bool
+	loginBusy       atomic.Bool
 	verifyBusy      atomic.Bool
 	deleteBusy      atomic.Bool
+	routingBusy     atomic.Bool
+	enabledBusy     atomic.Bool
 	wg              sync.WaitGroup
 	closing         atomic.Bool
 	admission       sync.RWMutex
@@ -481,7 +484,7 @@ func (e *Engine) generate(ctx context.Context, r Request) (*Generation, []Attemp
 			if ae == nil && len(images) > 0 && images[0].Processing != nil {
 				at.ImageProcessing = []ImageProcessing{*images[0].Processing}
 			}
-			if diagnostics.Stream != nil || diagnostics.Poll != nil {
+			if diagnostics.Prepare != nil || diagnostics.Stream != nil || diagnostics.Poll != nil {
 				at.Diagnostics = diagnostics
 			}
 			if ae != nil {

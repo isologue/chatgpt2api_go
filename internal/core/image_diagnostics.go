@@ -9,8 +9,19 @@ import (
 // 每次账号尝试独立持有，生成线程退出后才写入日志，不引入全局锁。
 type imageDiagnosticsKey struct{}
 type ImageDiagnostics struct {
-	Stream *StreamDiagnostics `json:"stream,omitempty"`
-	Poll   *PollDiagnostics   `json:"poll,omitempty"`
+	Prepare *PrepareDiagnostics `json:"prepare,omitempty"`
+	Stream  *StreamDiagnostics  `json:"stream,omitempty"`
+	Poll    *PollDiagnostics    `json:"poll,omitempty"`
+}
+
+type PrepareDiagnostics struct {
+	StartedAt       time.Time `json:"started_at"`
+	DurationMS      float64   `json:"duration_ms"`
+	HTTPStatus      int       `json:"http_status,omitempty"`
+	Status          string    `json:"status,omitempty"`
+	HasConduitToken bool      `json:"has_conduit_token"`
+	Outcome         string    `json:"outcome"`
+	ErrorCode       string    `json:"error_code,omitempty"`
 }
 
 type StreamDiagnostics struct {

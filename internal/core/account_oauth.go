@@ -16,6 +16,8 @@ import (
 	http "github.com/bogdanfinn/fhttp"
 )
 
+const accountOAuthWebAuth0Client = "eyJuYW1lIjoiYXV0aDAtc3BhLWpzIiwidmVyc2lvbiI6IjEuMjEuMCJ9"
+
 const accountOAuthTTL = 10 * time.Minute
 const accountOAuthCapacity = 64
 
@@ -140,7 +142,7 @@ func (m *accountOAuthManager) start(email, route, group string) (accountOAuthSta
 		q.Set("screen_hint", "login_or_signup")
 		q.Set("max_age", "0")
 		q.Set("response_mode", "query")
-		q.Set("auth0Client", "eyJuYW1lIjoiYXV0aDAtc3BhLWpzIiwidmVyc2lvbiI6IjEuMjEuMCJ9")
+		q.Set("auth0Client", accountOAuthWebAuth0Client)
 	} else {
 		q.Set("prompt", "login")
 		q.Set("id_token_add_organizations", "true")

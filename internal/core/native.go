@@ -18,6 +18,8 @@ import (
 )
 
 type Native struct {
+	credentialMu                                                                                              sync.Mutex
+	credentialLocks                                                                                           map[string]*accountCredentialGate
 	routes                                                                                                    *proxyRouter
 	c                                                                                                         Config
 	pool                                                                                                      *Pool
@@ -330,6 +332,13 @@ func (n *Native) refreshAccessToken(ctx context.Context, account Account) (Accou
 		defer n.flights.Done()
 		n.accessTokenRefreshActive.Add(1)
 		defer n.accessTokenRefreshActive.Add(-1)
+		refreshCtx, cancel := context.WithTimeout(n.root, 3*n.config(ctx).MetadataTimeout)
+		defer cancel()
+		unlock, err := n.lockAccountCredentials(refreshCtx, account.ID)
+		if err != nil {
+			return nil, err
+		}
+		defer unlock()
 
 		if current, ok := n.pool.Get(account.ID); ok {
 			account = current
@@ -339,8 +348,6 @@ func (n *Native) refreshAccessToken(ctx context.Context, account Account) (Accou
 			n.refreshRuns.tokenResult(source, RetryError("refresh_token_missing", "账号没有 RT，无法刷新 AT"))
 			return nil, RetryError("refresh_token_missing", "账号没有 RT，无法刷新 AT")
 		}
-		refreshCtx, cancel := context.WithTimeout(n.root, 3*n.config(ctx).MetadataTimeout)
-		defer cancel()
 		refreshed, err := n.refreshToken(refreshCtx, account)
 		if err != nil {
 			n.accessTokenRefreshFailed.Add(1)
@@ -487,22 +494,18 @@ func (n *Native) generateOnce(ctx context.Context, a Account, r Request, stages 
 	payload := map[string]any{"action": "next", "fork_from_shared_post": false, "parent_message_id": parent, "model": target, "client_prepare_state": "success", "timezone_offset_min": -480, "timezone": "Asia/Shanghai", "conversation_mode": map[string]any{"kind": "primary_assistant"}, "system_hints": []string{"picture_v2"}, "partial_query": map[string]any{"id": message, "author": map[string]string{"role": "user"}, "content": content, "metadata": metadata}, "supports_buffering": true, "supported_encodings": []string{"v1"}, "client_contextual_info": map[string]string{"app_name": "chatgpt.com"}}
 	applyImageParameters(payload, r.extraFields)
 	start = time.Now()
-	cp, err := s.json(ctx, "POST", "/backend-api/f/conversation/prepare", payload, headers)
+	headers["X-Oai-Turn-Trace-Id"] = uuid.NewString()
+	headers["X-Oai-Mcp-Form-Version"] = "2"
+	conduit, err := s.prepareImage(ctx, payload, headers)
 	n.measure(stages, "会话准备", start)
 	if err != nil {
 		return nil, err
 	}
-	if err := imageStreamFailure(cp); err != nil {
-		return nil, err
+	if conduit != "" {
+		headers["X-Conduit-Token"] = conduit
+	} else {
+		delete(headers, "X-Conduit-Token")
 	}
-	conduit := str(cp["conduit_token"])
-	if conduit == "" {
-		err := &APIError{Status: 502, Code: "image_prepare_failed", Message: "上游会话准备未返回 conduit_token，未提交生成请求", Retry: true}
-		err.rawResponse, err.rawResponseTruncated = boundedRawResponse(compactJSON(cp))
-		return nil, err
-	}
-	headers["X-Conduit-Token"] = conduit
-	headers["X-Oai-Turn-Trace-Id"] = uuid.NewString()
 	headers["Accept"] = "text/event-stream"
 	delete(payload, "partial_query")
 	payload["client_prepare_state"] = "sent"

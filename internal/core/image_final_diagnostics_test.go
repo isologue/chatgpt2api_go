@@ -22,6 +22,8 @@ func finalDiagnosticMessage(text string) map[string]any {
 
 func TestAssistantNumberedMissingReferenceIsNonRetryable(t *testing.T) {
 	for _, text := range []string{
+		"目前仅收到 img_03（场景参考图），尚未收到必需的 img_05（白色宠物门产品参考图）。\n\n**请再上传 img_05。**",
+		"目前只收到参考图1，尚未收到必需的参考图2。请补传参考图2。",
 		"\u76ee\u524d\u53ea\u6536\u5230 img_04\uff08\u884c\u4e1a\u573a\u666f\u53c2\u8003\u56fe\uff09\uff0c\u5c1a\u672a\u6536\u5230\u5fc5\u9700\u7684 img_02\uff08\u9ed1\u8272\u538b\u63a5\u5de5\u5177\u4ea7\u54c1\u5b9e\u4f53\u53c2\u8003\u56fe\uff09\u3002\u8bf7\u8865\u5145\u4e0a\u4f20 img_02\u3002",
 		"\u76ee\u524d\u6536\u5230\u7684\u662f img_04\uff0c\u5176\u4e2d\u6ca1\u6709\u9ed1\u8272\u538b\u63a5\u5de5\u5177\u672c\u4f53\u3002\u8bf7\u5148\u4e0a\u4f20 img_02\uff1a\u9ed1\u8272\u538b\u63a5\u5de5\u5177\u4ea7\u54c1\u5b9e\u4f53\u53c2\u8003\u56fe\u3002",
 		"\u76ee\u524d\u53ea\u6536\u5230 img_04\uff0c\u5c1a\u672a\u6536\u5230\u5fc5\u9700\u7684 img_06 \u6298\u53e0\u6905\u4ea7\u54c1\u5b9e\u4f53\u53c2\u8003\u56fe\u3002\u8bf7\u4e0a\u4f20 img_06\u3002",
@@ -35,6 +37,26 @@ func TestAssistantNumberedMissingReferenceIsNonRetryable(t *testing.T) {
 		err = matchingTaskError(map[string]any{"conversation_id": "current", "image_gen_message": msg}, "current")
 		if err == nil || err.Status != 400 || err.Code != "image_target_missing" || err.Retry || err.Penalty != 0 {
 			t.Fatalf("task diagnostic would trigger retry or penalty: %+v", err)
+		}
+	}
+}
+
+func TestAssistantIncompleteProductReferenceIsNonRetryable(t *testing.T) {
+	text := "已检查参考图：当前 img_01 仅展示天然楠竹原材料竹段，没有完整的桌面收纳架成品。请补充上传：与实际销售款式一致的完整收纳架成品图。"
+	err := imageToolFailure(finalDiagnosticMessage(text))
+	if err == nil || err.Status != 400 || err.Code != "image_target_missing" || err.Retry || err.Penalty != 0 || err.Invalidate {
+		t.Fatalf("incomplete product reference was not classified as an input issue: %+v", err)
+	}
+	if !strings.Contains(string(err.rawResponse), text) {
+		t.Fatal("lost original assistant response")
+	}
+	for _, ordinary := range []string{
+		"请补充上传一张完整的产品参考图，方便我调整构图。",
+		"这张参考图仅展示天然楠竹原材料竹段，没有完整的桌面收纳架成品。",
+		"> 已检查参考图：当前 img_01 仅展示天然楠竹原材料竹段，没有完整的桌面收纳架成品。请补充上传完整收纳架成品图。",
+	} {
+		if got := imageToolFailure(finalDiagnosticMessage(ordinary)); got != nil {
+			t.Fatalf("false positive for %q: %+v", ordinary, got)
 		}
 	}
 }
@@ -82,6 +104,9 @@ func TestAssistantDiagnosticsExcludeQuotesHiddenAndPartial(t *testing.T) {
 		"Your image-generation allowance has not been reached.",
 		"请重新上传原图，我可以提供更好的建议。",
 		"请重新上传原图。原图已经收到，可以继续编辑。",
+		"> 目前仅收到参考图1，尚未收到参考图2。请再上传参考图2。",
+		"```text\n目前仅收到参考图1，尚未收到参考图2。请再上传参考图2。\n```",
+		"示例：目前仅收到参考图1，尚未收到参考图2。请再上传参考图2。",
 	} {
 		if err := imageToolFailure(finalDiagnosticMessage(text)); err != nil {
 			t.Fatalf("false positive for %q: %+v", text, err)
@@ -120,7 +145,7 @@ func TestAssistantDiagnosticsExcludeQuotesHiddenAndPartial(t *testing.T) {
 
 // Replay the observed omitted-o batch through HTTP, generation, account settlement and logs.
 func TestAssistantDeltaDiagnosticEndToEnd(t *testing.T) {
-	for _, kind := range []string{"missing", "quota"} {
+	for _, kind := range []string{"missing", "missing-numbered", "incomplete-product", "quota"} {
 		t.Run(kind, func(t *testing.T) {
 			c := testConfig(t)
 			c.SwitchRetries = 1
@@ -137,6 +162,14 @@ func TestAssistantDeltaDiagnosticEndToEnd(t *testing.T) {
 				fmt.Fprint(w, "data: {\"conversation_id\":\"conv-mock\"}\n\ndata: {\"type\":\"server_ste_metadata\",\"metadata\":{\"tool_invoked\":true}}\n\n")
 				msg := finalDiagnosticMessage("请重新上传")
 				tail := "需要编辑的原始广告图片。目前没有收到可供直接编辑的原图。"
+				if kind == "missing-numbered" {
+					obj(msg["content"])["parts"] = []any{"目前仅收到 img_03（场景参考图），尚未收到必需的 img_05（白色宠物门产品参考图）。"}
+					tail = "\n\n**请再上传 img_05。**"
+				}
+				if kind == "incomplete-product" {
+					obj(msg["content"])["parts"] = []any{"已检查参考图：当前 img_01 仅展示天然楠竹原材料竹段，没有完整的桌面收纳架成品。"}
+					tail = "\n\n请补充上传：与实际销售款式一致的完整收纳架成品图。"
+				}
 				if kind == "quota" {
 					obj(msg["content"])["parts"] = []any{"目前你已达到"}
 					tail = "图片生成次数上限，暂时无法生成。"
@@ -164,7 +197,7 @@ func TestAssistantDeltaDiagnosticEndToEnd(t *testing.T) {
 			if !first.Enabled || first.Score != 50 {
 				t.Fatal("account incorrectly penalized", first)
 			}
-			if kind == "missing" {
+			if strings.HasPrefix(kind, "missing") || kind == "incomplete-product" {
 				if result.err == nil || AsError(result.err).Code != "image_target_missing" || len(attempts) != 1 || m.starts.Load() != 1 || first.RateLimitedUntil.After(time.Now()) {
 					t.Fatalf("missing target retried: %v %+v", result.err, attempts)
 				}

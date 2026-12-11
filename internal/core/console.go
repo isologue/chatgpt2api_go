@@ -159,6 +159,7 @@ func (a *API) consoleConfig(w http.ResponseWriter, r *http.Request) {
 type consoleQuery struct {
 	Limit                    int
 	Search, Status, Cursor   string
+	Sort, Order              string
 	Async, Format            string
 	Kind                     string
 	GroupID                  string
@@ -174,7 +175,25 @@ type consoleReader interface {
 }
 
 func readConsoleQuery(r *http.Request) (consoleQuery, error) {
-	q := consoleQuery{Limit: 20, Search: strings.TrimSpace(r.URL.Query().Get("q")), Status: r.URL.Query().Get("status"), Cursor: r.URL.Query().Get("cursor")}
+	q := consoleQuery{Limit: 20, Search: strings.TrimSpace(r.URL.Query().Get("q")), Status: r.URL.Query().Get("status"), Cursor: r.URL.Query().Get("cursor"), Sort: r.URL.Query().Get("sort"), Order: r.URL.Query().Get("order")}
+	if q.Sort == "" {
+		q.Sort = "id"
+	}
+	if q.Order == "" {
+		q.Order = "asc"
+	}
+	switch q.Sort {
+	case "id":
+		if q.Order != "asc" {
+			return q, Err(400, "invalid_order", "默认账号 ID 排序仅支持正序")
+		}
+	case "score", "verified_at", "imported_at":
+	default:
+		return q, Err(400, "invalid_sort", "账号排序字段无效")
+	}
+	if q.Order != "asc" && q.Order != "desc" {
+		return q, Err(400, "invalid_order", "排序方向无效")
+	}
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		n, e := strconv.Atoi(raw)
 		if e != nil || n < 1 || n > 100 {

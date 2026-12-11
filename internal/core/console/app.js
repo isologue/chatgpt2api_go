@@ -11,7 +11,7 @@ const titles = {overview:'运行概览',accounts:'账号池',logs:'调用日志'
 const groups = {models:["模型列表","手动拉取上游目录，管理公开名称与实际调用模型。"],proxy:['代理设置','统一配置上游连接方式，支持批量代理与连通测试。'],textfiles:['聊天与文件生成','独立并发与预算，共享账号槽位及下载资源。'],webdav:['WebDAV 图床','图片生成后上传至 WebDAV，并返回公开访问地址。'],concurrency:['图片生成并发','从任务执行、图片下载到解码和返回，分别控制。'],accounts:['账号校验','控制账号校验速度，以及可用性信息的复用时间。'],timeouts:['超时与重试','明确等待边界，兼顾成功率与请求耗时。'],output:['结果与存储','控制结果返回、图片大小和数据库连接占用。'],access:['访问与密钥','保持管理员登录，管理用于图片接口的调用密钥。']};
 const notificationStorageKey='core-admin-notifications-v1';
 const savedNotifications=(()=>{try{return JSON.parse(localStorage.getItem(notificationStorageKey)||'{}');}catch{return {};}})();
-const state = {page:'overview',group:'concurrency',demo:false,connected:false,sessionVersion:0,metrics:null,settings:[],limits:[],draft:{},saved:'',samples:[],fetching:false,timer:null,toastTimer:null,jobs:[],notificationRead:new Set(savedNotifications.read||[]),notificationStatuses:savedNotifications.statuses||{},lists:{accounts:{cursors:[''],page:0,next:'',items:[],version:0,filters:null},logs:{cursors:[''],page:0,next:'',items:[],total:null,version:0}}};
+const state = {page:'overview',accountSort:{field:'',order:''},group:'concurrency',demo:false,connected:false,sessionVersion:0,metrics:null,settings:[],limits:[],draft:{},saved:'',samples:[],fetching:false,timer:null,toastTimer:null,jobs:[],notificationRead:new Set(savedNotifications.read||[]),notificationStatuses:savedNotifications.statuses||{},lists:{accounts:{cursors:[''],page:0,next:'',items:[],version:0,filters:null},logs:{cursors:[''],page:0,next:'',items:[],total:null,version:0}}};
 let accountOAuthDraft=null;
 const accountGroupState={items:[],selected:'',loaded:false,total:0};
 const accountSelection={ids:new Set(),allMatching:false,query:null,total:0,version:0};
@@ -191,8 +191,8 @@ function envText(){return ['# Image Core 配置导出','# 将这些项合并到�
 function resetLists(){resetAccountSelection();storageState.version++;storageState.busy=false;storageState.policies={};storageState.jobs={};imageState.version++;imageState.cursors=[''];imageState.page=0;imageState.next='';for(const kind of ['images','logs'])delete $('#'+kind+'-retention-form').dataset.dirty;for(const list of Object.values(state.lists)){list.cursors=[''];list.page=0;list.next='';list.items=[];list.total=null;list.version++;}}
 function demoAccount(i){return {id:`acc_${String(i+1).padStart(5,'0')}`,email:`studio.${['willow','atlas','olive','amber','nova','luna','cedar','moss'][i%8]}${i+1}@example.com`,score:Math.max(25,100-(i*7)%76),enabled:i%9!==8,token_tail:['Hk9mQ2','8vR3nP','d6BxW1','4zL7aE'][i%4],has_refresh_token:i%4!==0,refresh_token_status:i%4===0?'missing':i%4===1?'valid':i%4===2?'unverified':'invalid',verified_at:new Date(Date.now()-(i+1)*76000).toISOString(),success_at:new Date(Date.now()-(i+1)*121000).toISOString()};}
 function demoRequest(i){return {id:`task_${['a4f90c','b3e78d','c6a21f','d9b42e'][i%4]}${String(1042+i)}7b82`,created_at:new Date(Date.now()-(i+1)*117000).toISOString(),model:'gpt-image-2',is_async:i%3===1,response_format:i%5===3?'b64_json':'url',status:i%17===9?'failed':i%13===6?'safety_rejected':'succeeded',duration_ms:Math.round((25+17*Math.abs(Math.sin(i*1.9)))*1000),switch_count:i%7===4?1:0};}
-function listParams(kind){return {search:$(`#${kind}-search`).value.trim(),status:$(`#${kind}-status`).value,...(kind==='accounts'?{group_id:accountGroupState.selected,route:$('#accounts-route').value,plan:$('#accounts-plan').value,imported_from:$('#accounts-imported-from').value,imported_to:$('#accounts-imported-to').value}:{}),...(kind==='logs'?{request_kind:$('#logs-kind').value,api_key_id:$('#logs-key').value,async:$('#logs-async').value,response_format:$('#logs-format').value,from:$('#logs-from').value,to:$('#logs-to').value}:{})};}
-function demoList(kind){const l=state.lists[kind],{search,status,...filters}=listParams(kind);let all=Array.from({length:kind==='accounts'?48:65},(_,i)=>kind==='accounts'?demoAccount(i):demoRequest(i));all=all.filter(row=>(!search||(row.email||row.id).toLowerCase().includes(search.toLowerCase())||row.id.includes(search))&&(!status||(kind==='accounts'?(status==='enabled')===row.enabled:row.status===status)));if(kind==='logs')all=all.filter(row=>(!filters.async||String(row.is_async)===filters.async)&&(!filters.response_format||row.response_format===filters.response_format)&&(!filters.from||new Date(row.created_at)>=new Date(filters.from+'T00:00:00+08:00'))&&(!filters.to||new Date(row.created_at)<new Date(new Date(filters.to+'T00:00:00+08:00').getTime()+86400000)));return {items:all.slice(l.page*20,l.page*20+20),next_cursor:all.length>(l.page+1)*20?`demo-${l.page+1}`:'',total:all.length};}
+function listParams(kind){return {search:$(`#${kind}-search`).value.trim(),status:$(`#${kind}-status`).value,...(kind==='accounts'?{group_id:accountGroupState.selected,route:$('#accounts-route').value,plan:$('#accounts-plan').value,imported_from:$('#accounts-imported-from').value,imported_to:$('#accounts-imported-to').value,...(state.accountSort.field?{sort:state.accountSort.field,order:state.accountSort.order}:{})}:{}),...(kind==='logs'?{request_kind:$('#logs-kind').value,api_key_id:$('#logs-key').value,async:$('#logs-async').value,response_format:$('#logs-format').value,from:$('#logs-from').value,to:$('#logs-to').value}:{})};}
+function demoList(kind){const l=state.lists[kind],{search,status,...filters}=listParams(kind);let all=Array.from({length:kind==='accounts'?48:65},(_,i)=>kind==='accounts'?demoAccount(i):demoRequest(i));all=all.filter(row=>(!search||(row.email||row.id).toLowerCase().includes(search.toLowerCase())||row.id.includes(search))&&(!status||(kind==='accounts'?(status==='enabled')===row.enabled:row.status===status)));if(kind==='logs')all=all.filter(row=>(!filters.async||String(row.is_async)===filters.async)&&(!filters.response_format||row.response_format===filters.response_format)&&(!filters.from||new Date(row.created_at)>=new Date(filters.from+'T00:00:00+08:00'))&&(!filters.to||new Date(row.created_at)<new Date(new Date(filters.to+'T00:00:00+08:00').getTime()+86400000)));if(kind==='accounts'&&filters.sort){const field=filters.sort,order=filters.order==='desc'?-1:1;all.sort((a,b)=>{const av=field==='score'?Number(a.score)||0:new Date(a[field]||0).getTime(),bv=field==='score'?Number(b.score)||0:new Date(b[field]||0).getTime();return (av-bv)*order||String(a.id).localeCompare(String(b.id))*order;});}return {items:all.slice(l.page*20,l.page*20+20),next_cursor:all.length>(l.page+1)*20?`demo-${l.page+1}`:'',total:all.length};}
 async function loadList(kind,reset=false){
   const list=state.lists[kind];if(reset){list.cursors=[''];list.page=0;list.next='';list.total=null;}
   updatePagination(kind);
@@ -211,7 +211,8 @@ function renderEmpty(kind,message){$(`#${kind}-body`).innerHTML=`<tr><td colspan
 function requestKindBadge(kind){const label={image:'图片',file:'文件',text:'对话',search:'对话',audio:'语音'}[kind]||'未记录';return `<span class="badge neutral">${label}</span>`;}
 function statusBadge(status){const cls=status==='succeeded'?'success':status==='safety_rejected'?'safety':'failed';const label=status==='succeeded'?'生成成功':status==='safety_rejected'?'安全审核拒绝':'生成失败';return `<span class="badge ${cls}">${status==='succeeded'?icon('check'):''}${label}</span>`;}
 function refreshTokenBadge(status){const states={valid:['success','RT 可用'],invalid:['failed','RT 失效'],pending:['safety','待确认'],unverified:['neutral','未验证'],missing:['neutral','未配置']};const [kind,label]=states[status]||states.unverified;return `<span class="badge ${kind}">${label}</span>`;}
-function accountAvailabilityBadge(row){const states={available:['success','可用'],disabled:['neutral','已停用'],cooling:['safety','冷却中'],rate_limited:['failed','限流中']};const [kind,label]=states[row.availability_status]||states.available;const recovery=row.recovery_at?`<span class="table-subtitle">预计恢复 ${escapeHTML(date(row.recovery_at))}</span>`:'';return `<span class="badge ${kind}" title="${escapeHTML(row.availability_reason||label)}">${label}</span>${recovery}`;}
+function accountRecoveryText(row){if(!row.recovery_at)return "未提供恢复时间";if(row.recovery_precision==="date"){const d=new Date(row.recovery_at);return `上游提示 ${d.toLocaleDateString("zh-CN",{timeZone:"Asia/Shanghai"})}，具体时刻未知`;}return date(row.recovery_at);}
+function accountAvailabilityBadge(row){const states={available:['success','可用'],disabled:['neutral','已停用'],cooling:['safety','冷却中'],rate_limited:['failed','限流中']};const [kind,label]=states[row.availability_status]||states.available;const recovery=row.recovery_at?`<span class="table-subtitle">预计恢复 ${escapeHTML(accountRecoveryText(row))}</span>`:'';return `<span class="badge ${kind}" title="${escapeHTML(row.availability_reason||label)}">${label}</span>${recovery}`;}
 function imageResizeBadge(row){
  if(row.request_kind&&row.request_kind!=='image')return '<span class="muted">—</span>';
  if(row.image_resized===true)return '<span class="badge coral-badge" title="至少一张图片经过本地尺寸缩放，详情可查看每张图片的尺寸">已缩放</span>';
@@ -238,6 +239,7 @@ function updatePagination(kind){
   const hasTotal=kind==='logs'&&Number.isSafeInteger(list.total)&&list.total>=0;
   setText(`${kind}-page`,hasTotal?`第 ${list.page+1} / ${Math.max(1,Math.ceil(list.total/20))} 页`:`第 ${list.page+1} 页`);
   if(kind==='logs')setText('logs-summary',`${hasTotal?'当前筛选共 '+count(list.total)+' 条':'当前筛选总数 —'} · 每页 20 条 · 最新记录优先`);
+  if(kind==='accounts'){const names={score:'评分',verified_at:'最近校验成功',imported_at:'导入时间'};const field=state.accountSort.field;setText('accounts-count',`每页 20 条 · 按${field?names[field]:'账号 ID'}${field?(state.accountSort.order==='asc'?'正序':'倒序'):'正序'}`);}
 }
 function resetAccountSelection(){accountSelection.version++;accountSelection.ids.clear();accountSelection.allMatching=false;accountSelection.query=null;accountSelection.total=0;updateAccountSelectionUI();}
 function updateAccountSelectionUI(){
@@ -251,6 +253,8 @@ function updateAccountSelectionUI(){
  $('#account-selection-verify').disabled=(!accountSelection.allMatching&&!accountSelection.ids.size)||state.demo||!state.connected;
  $('#account-selection-refresh-at').disabled=(!accountSelection.allMatching&&!accountSelection.ids.size)||state.demo||!state.connected;
  $('#account-selection-delete').disabled=(!accountSelection.allMatching&&!accountSelection.ids.size)||state.demo||!state.connected;
+ $('#account-selection-routing').disabled=(!accountSelection.allMatching&&!accountSelection.ids.size)||state.demo||!state.connected;
+ for(const id of ['account-selection-enable','account-selection-disable'])$('#'+id).disabled=(!accountSelection.allMatching&&!accountSelection.ids.size)||state.demo||!state.connected;
  if($('#account-selection-move'))$('#account-selection-move').disabled=(!accountSelection.allMatching&&!accountSelection.ids.size)||!state.connected;
  $('#account-selection-clear').disabled=!accountSelection.allMatching&&!accountSelection.ids.size;
  for(const checkbox of $$('[data-account-select]'))checkbox.disabled=accountSelection.allMatching;
@@ -262,7 +266,7 @@ function initAccountSelectionUI(){
  const status=$('#accounts-status');if(status)status.innerHTML='<option value="">全部状态</option><option value="enabled">已启用</option><option value="available">可用</option><option value="rate_limited">限流中</option><option value="cooling">冷却中</option><option value="disabled">已停用</option>';
  const toolbar=$('#accounts-import')?.parentElement;
  if(!toolbar||$('#account-selection-bar'))return;
- toolbar.insertAdjacentHTML('afterend','<div class="account-selection-bar" id="account-selection-bar"><label class="account-select-page"><input type="checkbox" id="accounts-select-page">选择本页</label><span id="account-selection-count">未选择账号</span><button class="text-button" id="accounts-select-matching">选择全部筛选结果</button><div class="account-selection-actions"><button class="button small-button" id="account-selection-verify" disabled>刷新所选额度</button><button class="button small-button" id="account-selection-refresh-at" disabled>刷新所选 AT</button><button class="button small-button danger-button" id="account-selection-delete" disabled>删除所选</button><button class="text-button" id="account-selection-clear" disabled>清除选择</button></div></div>');
+ toolbar.insertAdjacentHTML('afterend','<div class="account-selection-bar" id="account-selection-bar"><label class="account-select-page"><input type="checkbox" id="accounts-select-page">选择本页</label><span id="account-selection-count">未选择账号</span><button class="text-button" id="accounts-select-matching">选择全部筛选结果</button><div class="account-selection-actions"><button class="button small-button" id="account-selection-verify" disabled>刷新所选额度</button><button class="button small-button" id="account-selection-refresh-at" disabled>刷新所选 AT</button><button class="button small-button" id="account-selection-routing" disabled>修改线路/套餐</button><button class="button small-button" id="account-selection-enable" disabled>启用所选</button><button class="button small-button danger-button" id="account-selection-disable" disabled>停用所选</button><button class="button small-button danger-button" id="account-selection-delete" disabled>删除所选</button><button class="text-button" id="account-selection-clear" disabled>清除选择</button></div></div>');
  const first=$('#page-accounts thead th');
  if(first)first.insertAdjacentHTML('afterbegin','<label class="account-head-check"><input type="checkbox" id="accounts-select-page-head" aria-label="选择本页账号"></label>');
  $('#accounts-select-page-head').addEventListener('change',event=>{$('#accounts-select-page').checked=event.target.checked;$('#accounts-select-page').dispatchEvent(new Event('change'));});
@@ -296,6 +300,9 @@ function initAccountSelectionUI(){
  $('#account-selection-verify').addEventListener('click',()=>confirmAccountSelection('verify'));
  $('#account-selection-refresh-at').addEventListener('click',()=>confirmAccountSelection('refresh_at'));
  $('#account-selection-delete').addEventListener('click',()=>confirmAccountSelection('delete'));
+ $('#account-selection-routing').addEventListener('click',showBulkAccountRouting);
+ $('#account-selection-enable').addEventListener('click',()=>showBulkAccountEnabled(true));
+ $('#account-selection-disable').addEventListener('click',()=>showBulkAccountEnabled(false));
  updateAccountSelectionUI();
 }
 function confirmAccountSelection(action){
@@ -317,13 +324,59 @@ function confirmAccountSelection(action){
  showDetail(`<h2>批量删除账号</h2><p>将从数据库及选号池中删除${escapeHTML(total)}。已接纳的请求可以继续退场，新请求不会再选中这些账号。此操作无法撤销。</p><p>如选择了全部筛选结果，任务会按当前搜索词、状态、分组及导入日期筛选逐批执行，不会包含筛选范围外的账号。</p><button class="button danger-button" id="confirm-selected-delete">确认批量删除</button>`,'DELETE ACCOUNTS');
  $('#confirm-selected-delete').onclick=async event=>{event.target.disabled=true;try{const job=await api('/admin/accounts/delete',{method:'POST',body:JSON.stringify(payload)});showJob(job);resetAccountSelection();refreshJobs();}catch(error){toast(error.message);if(event.target.isConnected)event.target.disabled=false;}};
 }
+function showBulkAccountEnabled(enabled){
+ if(state.demo||!state.connected)return;
+ const selection=accountSelectionPayload();
+ if(!selection.all_matching&&!selection.ids.length)return;
+ const sessionVersion=state.sessionVersion,action=enabled?'启用':'停用';
+ const scope=selection.all_matching?`全部筛选结果中的 ${count(accountSelection.total)} 个账号`:`已选中的 ${count(selection.ids.length)} 个账号`;
+ const note=enabled?'启用后仍按实际额度、冷却时间和允许线路进行调度，不会清除限流或强制恢复额度。':'停用后不再分配新的请求，已在执行的请求不会被强制中断。后台刷新不会自动重新启用这些账号。';
+ showDetail(`<h2>批量${action}账号</h2><p>即将${action}${scope}。</p><p>${note}</p><p class="small muted">任务先固定筛选范围，再分批处理；保留账号凭据、线路、套餐、分组和调用记录。</p><div id="bulk-enabled-error" class="form-error" role="alert"></div><button class="button ${enabled?'primary':'danger-button'}" id="bulk-enabled-submit">确认${action}</button>`,'BULK ACCOUNT STATUS');
+ const button=$('#bulk-enabled-submit'),error=$('#bulk-enabled-error');
+ let submitting=false;
+ button.onclick=async()=>{
+  if(submitting||state.demo||!state.connected||state.sessionVersion!==sessionVersion)return;
+  submitting=true;button.disabled=true;error.textContent='';
+  try{
+   const job=await api('/admin/accounts/enabled',{method:'POST',body:JSON.stringify({...selection,enabled})});
+   if(state.demo||!state.connected||state.sessionVersion!==sessionVersion)return;
+   resetAccountSelection();showJob(job);await refreshJobs();
+  }catch(err){if(error.isConnected)error.textContent=err.message;}
+  finally{submitting=false;if(button.isConnected)button.disabled=false;}
+ };
+}
+function showBulkAccountRouting(){
+ if(state.demo||!state.connected){toast('请先连接真实服务。');return;}
+ const selection=accountSelectionPayload(),total=selection.all_matching?accountSelection.total:selection.ids.length;
+ if(!total){toast('请先选择账号。');return;}
+ const sessionVersion=state.sessionVersion;
+ showDetail(`<h2>批量修改线路 / 套餐</h2><p>将修改${selection.all_matching?'当前全部筛选结果中的':'选中的'} <strong>${count(total)}</strong> 个账号。未选择修改的字段保持不变。</p><div class="oauth-fields"><div><label class="form-label" for="bulk-account-route">账号线路</label><select class="group-input" id="bulk-account-route"><option value="">保持不变</option><option value="web">Web</option><option value="codex">Codex</option></select></div><div><label class="form-label" for="bulk-account-plan">账号套餐</label><select class="group-input" id="bulk-account-plan"><option value="">保持不变</option><option value="free">Free</option><option value="plus">Plus</option><option value="pro">Pro</option><option value="team">Team</option><option value="enterprise">Enterprise</option></select></div></div><p class="small muted">线路修改只改变后续账号调度，不转换 AT/RT；套餐修改只改变本地标签，不会提升上游订阅或额度。账号凭据、分组、启停状态和调用统计保持不变。已开始的请求可能继续使用原线路。</p><p class="small muted">任务会先固定筛选结果中的账号范围，再每批 200 个处理；修改线路/套餐不会导致漏选或反复处理。</p><div id="bulk-routing-error" class="form-error" role="alert"></div><button class="button primary" id="bulk-routing-submit" disabled>确认批量修改</button>`,'BULK ACCOUNT ROUTING');
+ const route=$('#bulk-account-route'),plan=$('#bulk-account-plan'),button=$('#bulk-routing-submit'),error=$('#bulk-routing-error');
+ let submitting=false;
+ const sync=()=>{button.disabled=submitting||(!route.value&&!plan.value);};
+ const changed=()=>{error.textContent='';sync();};
+ route.onchange=changed;plan.onchange=changed;
+ button.onclick=async()=>{
+  const payload={...selection};
+  if(route.value)payload.target_route=route.value;
+  if(plan.value)payload.target_plan=plan.value;
+  if(!payload.target_route&&!payload.target_plan)return;
+  if(submitting)return;submitting=true;sync();error.textContent='';
+  try{
+   const job=await api('/admin/accounts/routing',{method:'POST',body:JSON.stringify(payload)});
+   if(state.sessionVersion!==sessionVersion)return;
+   resetAccountSelection();showJob(job);await refreshJobs();
+  }catch(e){if(error.isConnected)error.textContent=e.message;else toast(e.message);}finally{submitting=false;if(button.isConnected)sync();}
+ };
+}
+
 function showDetail(html,eyebrow){delete $('#detail-content').dataset.jobId;setText('detail-eyebrow',eyebrow);$('#detail-content').innerHTML=html;if(!$('#detail-dialog').open)$('#detail-dialog').showModal();}
 function editAccountRouting(a){
  if(!a)return;
  showDetail(`<h2>修改账号线路与套餐</h2><p class="mono">${escapeHTML(a.email||a.id)}</p><label class="form-label" for="account-route-edit">线路</label><select class="group-input" id="account-route-edit"><option value="web" ${a.route==='web'?'selected':''}>Web</option><option value="codex" ${a.route==='codex'?'selected':''}>Codex</option></select><label class="form-label" for="account-plan-edit">套餐</label><select class="group-input" id="account-plan-edit">${['free','plus','pro','team','enterprise'].map(v=>`<option value="${v}" ${a.plan===v?'selected':''}>${v}</option>`).join('')}</select><p class="small muted">这里只修改调度标签，不会改变账号真实权限、Token 签发来源或上游订阅。</p><div class="form-error" id="account-routing-error"></div><button class="button primary" id="account-routing-save">保存</button>`,'ACCOUNT ROUTING');
  $('#account-routing-save').onclick=async event=>{event.target.disabled=true;try{await api('/admin/accounts/'+encodeURIComponent(a.id),{method:'PATCH',body:JSON.stringify({route:$('#account-route-edit').value,plan:$('#account-plan-edit').value})});$('#detail-dialog').close();await loadList('accounts',true);toast('账号线路与套餐已更新。');}catch(error){setText('account-routing-error',error.message);event.target.disabled=false;}};
 }
-function accountDetail(i){const a=state.lists.accounts.items[i];if(!a)return;showDetail(`<h2>账号详情</h2><p>${escapeHTML(a.email||a.id)}</p><div class="detail-grid">${[['状态',a.availability_status==='rate_limited'?'限流中':a.availability_status==='cooling'?'冷却中':a.enabled?'可用':'已停用'],['状态原因',a.availability_reason||'无'],['预计恢复',date(a.recovery_at)],['热池状态',a.hot?'热池':'冷池'],['图片额度',a.quota==null?'未知':count(a.quota)],['额度恢复时间',date(a.quota_reset_at)],['账号评分',a.score],['账号线路',a.route==='codex'?'Codex':a.route==='web'?'Web':'未知'],['账号套餐',a.plan||'未知'],['Token 尾号',`··· ${a.token_tail}`],['Refresh Token 状态',({'valid':'RT 可用','invalid':'RT 失效','pending':'待确认','unverified':'未验证','missing':'未配置'}[a.refresh_token_status]||'未验证')],['最近 RT 续期成功',date(a.last_token_refresh_at)],['最近 RT 续期错误',a.last_token_refresh_error||'无'],['导入时间',a.imported_at?importDate(a.imported_at):'未记录'],['最近校验成功',date(a.verified_at)],['最近账号信息刷新',date(a.last_refresh_at)],['最近刷新错误',a.last_refresh_error||'无'],['刷新退避至',date(a.next_refresh_at)],['最近生图成功',date(a.success_at)],['冷却至',date(a.available_at)],['限流至',date(a.rate_limited_until)],['限流来源',a.rate_limit_source||'无'],['限流原因',a.rate_limit_reason||'无'],['账号 ID',a.id]].map(([label,value])=>`<div class="detail-item"><span>${label}</span><strong>${escapeHTML(value)}</strong></div>`).join('')}</div><p>使用「完整导出」下载全部凭据、扩展元数据和归并记录。</p><div class="account-actions"><button class="button" data-manage="edit-routing" data-id="${escapeHTML(a.id)}">修改线路/套餐</button><button class="button" data-manage="verify" data-id="${escapeHTML(a.id)}">刷新额度</button><button class="button" data-manage="refresh_at" data-id="${escapeHTML(a.id)}">刷新 AT</button><button class="button" data-manage="toggle" data-id="${escapeHTML(a.id)}" data-enabled="${a.enabled?'false':'true'}">${a.enabled?'停用账号':'启用账号'}</button><button class="button danger-button" data-manage="delete" data-id="${escapeHTML(a.id)}">删除账号</button></div>`,'ACCOUNT DETAILS');}
+function accountDetail(i){const a=state.lists.accounts.items[i];if(!a)return;showDetail(`<h2>账号详情</h2><p>${escapeHTML(a.email||a.id)}</p><div class="detail-grid">${[['状态',a.availability_status==='rate_limited'?'限流中':a.availability_status==='cooling'?'冷却中':a.enabled?'可用':'已停用'],['状态原因',a.availability_reason||'无'],['预计恢复',accountRecoveryText(a)],['热池状态',a.hot?'热池':'冷池'],['图片额度',a.quota==null?'未知':count(a.quota)],['额度恢复时间',date(a.quota_reset_at)],['账号评分',a.score],['账号线路',a.route==='codex'?'Codex':a.route==='web'?'Web':'未知'],['账号套餐',a.plan||'未知'],['Token 尾号',`··· ${a.token_tail}`],['Refresh Token 状态',({'valid':'RT 可用','invalid':'RT 失效','pending':'待确认','unverified':'未验证','missing':'未配置'}[a.refresh_token_status]||'未验证')],['最近 RT 续期成功',date(a.last_token_refresh_at)],['最近 RT 续期错误',a.last_token_refresh_error||'无'],['导入时间',a.imported_at?importDate(a.imported_at):'未记录'],['最近校验成功',date(a.verified_at)],['最近账号信息刷新',date(a.last_refresh_at)],['最近刷新错误',a.last_refresh_error||'无'],['刷新退避至',date(a.next_refresh_at)],['最近生图成功',date(a.success_at)],['冷却至',date(a.available_at)],['限流至',a.recovery_precision==='date'?accountRecoveryText(a):date(a.rate_limited_until)],['限流来源',a.rate_limit_source||'无'],['限流原因',a.rate_limit_reason||'无'],['账号 ID',a.id]].map(([label,value])=>`<div class="detail-item"><span>${label}</span><strong>${escapeHTML(value)}</strong></div>`).join('')}</div><p>使用「完整导出」下载全部凭据、扩展元数据和归并记录。</p><div class="account-actions"><button class="button" data-manage="edit-routing" data-id="${escapeHTML(a.id)}">修改线路/套餐</button><button class="button" data-manage="verify" data-id="${escapeHTML(a.id)}">刷新额度</button><button class="button" data-manage="refresh_at" data-id="${escapeHTML(a.id)}">刷新 AT</button><button class="button" data-manage="toggle" data-id="${escapeHTML(a.id)}" data-enabled="${a.enabled?'false':'true'}">${a.enabled?'停用账号':'启用账号'}</button><button class="button danger-button" data-manage="delete" data-id="${escapeHTML(a.id)}">删除账号</button></div>`,'ACCOUNT DETAILS');}
 async function requestDetail(id){
   showDetail('<h2>日志详情</h2><p>正在读取切号过程…</p>','REQUEST DETAILS');
   try {
@@ -333,7 +386,7 @@ async function requestDetail(id){
     if(!$('#detail-dialog').open)return;
     const knownStages={pow_solve:'PoW 计算',sse:'上游生成流',download:'图片下载',account_verify:'账号校验',download_wait:'下载排队',validation_wait:'解码排队'};
     activeRequestDetail=row;
-    showDetail(`<h2>日志详情</h2><p class="mono">${escapeHTML(row.id)}</p><p class="small muted">调用 Key：${escapeHTML(row.api_key_name||'历史未记录')} <span class="mono">${escapeHTML(row.api_key_id||'')}</span></p><div class="detail-meta">${requestKindBadge(row.request_kind)}${statusBadge(row.status)}${imageResizeBadge(row)}<span class="badge neutral">${row.is_async?'异步':'同步'}</span><span class="badge neutral">${escapeHTML(row.response_format)}</span><span class="badge neutral">${duration(row.duration_ms)}</span></div><p class="small muted">开始 ${escapeHTML(date(row.started_at))} · 生成完成 ${escapeHTML(date(row.finished_at||row.created_at))} · 排队 ${duration(row.queue_ms)}</p>${row.error?`<div class="detail-error">${escapeHTML(row.error.message)}<div class="mono">${escapeHTML(row.error.code)}</div></div>`:''}<h3>账号尝试过程</h3><p class="small muted">${(row.attempts||[]).length} 次尝试 · 切号 ${(row.attempts||[]).filter((a,i,all)=>a.code&&i<all.length-1).length} 次</p><div class="attempt-timeline">${(row.attempts||[]).map((a,i)=>`<article class="attempt"><h3>${i+1}. ${escapeHTML(a.email||a.account_id)}</h3><p>${escapeHTML(date(a.started_at))} · 使用 ${duration(a.duration_ms)}</p>${a.warning?`<div class="detail-error">${escapeHTML(a.warning.message)}<div class="mono">${escapeHTML(a.warning.code)}</div></div>`:''}${a.code?`<button type="button" class="badge ${a.code==='content_policy_violation'?'safety':'failed'} raw-response-trigger" data-attempt-response="${i}" title="查看上游原始响应">${escapeHTML(a.code)}</button>`:((a.diagnostics||a.file_diagnostics)?`<button type="button" class="badge success raw-response-trigger" data-attempt-response="${i}" title="查看链路诊断">生成成功</button>`:'<span class="badge success">生成成功</span>')}${imageProcessingDetails(a)}<div class="stages-grid">${Object.entries(a.stages_ms||{}).map(([key,value])=>`<div><span>${escapeHTML(knownStages[key]||key)}</span><span>${duration(value)}</span></div>`).join('')}</div></article>`).join('')||'<p>当前日志未记录账号尝试。</p>'}</div>${bodySections(row)}`,'REQUEST DETAILS');
+    showDetail(`<h2>日志详情</h2><p class="mono">${escapeHTML(row.id)}</p><p class="small muted">调用 Key：${escapeHTML(row.api_key_name||'历史未记录')} <span class="mono">${escapeHTML(row.api_key_id||'')}</span></p><div class="detail-meta">${requestKindBadge(row.request_kind)}${statusBadge(row.status)}${imageResizeBadge(row)}<span class="badge neutral">${row.is_async?'异步':'同步'}</span><span class="badge neutral">${escapeHTML(row.response_format)}</span><span class="badge neutral">${duration(row.duration_ms)}</span></div><p class="small muted">开始 ${escapeHTML(date(row.started_at))} · 生成完成 ${escapeHTML(date(row.finished_at||row.created_at))} · 排队 ${duration(row.queue_ms)}</p>${row.error?`<div class="detail-error">${escapeHTML(row.error.message)}<div class="mono">${escapeHTML(row.error.code)}</div></div>`:''}<h3>账号尝试过程</h3><p class="small muted">${(row.attempts||[]).length} 次尝试 · 切号 ${(row.attempts||[]).filter((a,i,all)=>a.code&&i<all.length-1).length} 次</p><div class="attempt-timeline">${(row.attempts||[]).map((a,i)=>`<article class="attempt"><h3>${i+1}. ${escapeHTML(a.email||a.account_id)}</h3><p>${escapeHTML(date(a.started_at))} · 使用 ${duration(a.duration_ms)}</p>${a.warning?`<div class="detail-error">${escapeHTML(a.warning.message)}<div class="mono">${escapeHTML(a.warning.code)}</div></div>`:''}${a.code?`<button type="button" class="badge ${a.code==='content_policy_violation'?'safety':'failed'} raw-response-trigger" data-attempt-response="${i}" title="查看上游原始响应">${escapeHTML(a.code)}</button>`:((a.diagnostics||a.file_diagnostics)?`<button type="button" class="badge success raw-response-trigger" data-attempt-response="${i}" title="查看链路诊断">生成成功</button>`:'<span class="badge success">生成成功</span>')}${imageProcessingDetails(a)}<div class="stages-grid">${Object.entries(a.stages_ms||{}).map(([key,value])=>`<div><span>${escapeHTML(knownStages[key]||key)}</span><span>${duration(value)}</span></div>`).join('')}</div></article>`).join('')||'<p>当前日志未记录账号尝试。</p>'}</div>${inputDownloadDetails(row)}${bodySections(row)}`,'REQUEST DETAILS');
     installBodySections(id);
   }catch(error){if($('#detail-dialog').open)showDetail(`<h2>读取失败</h2><p>${escapeHTML(error.message)}</p>`,'REQUEST DETAILS');}
 }
@@ -371,6 +424,13 @@ $('#connect-form').addEventListener('submit',async event=>{
 });
 $('#refresh-button').addEventListener('click',()=>{if(!state.demo&&!state.connected)showConnection();else refreshMetrics();});$('#refresh-interval').addEventListener('change',resetTimer);
 initAccountSelectionUI();
+function initAccountSortUI(){
+ const labels={score:'评分',verified_at:'最近校验成功',imported_at:'导入时间'};
+ const render=()=>{$$('[data-account-sort]').forEach(button=>{const active=state.accountSort.field===button.dataset.accountSort;button.setAttribute('aria-label',`${labels[button.dataset.accountSort]}排序：${active?(state.accountSort.order==='asc'?'正序':'倒序'):'默认'}；点击切换`);button.setAttribute('aria-sort',active?(state.accountSort.order==='asc'?'ascending':'descending'):'none');button.querySelector('span').textContent=active?(state.accountSort.order==='asc'?'↑':'↓'):'↕';});};
+ $$('[data-account-sort]').forEach(button=>button.addEventListener('click',()=>{const field=button.dataset.accountSort;if(state.accountSort.field!==field)state.accountSort={field,order:'asc'};else if(state.accountSort.order==='asc')state.accountSort.order='desc';else state.accountSort={field:'',order:''};loadList('accounts',true);render();}));
+ render();
+}
+initAccountSortUI();
 initAccountGroupsUI();
 for(const kind of ['accounts','logs']){
   let debounce;
@@ -402,7 +462,7 @@ async function refreshJobs(){
   const data=await api('/admin/jobs?scope=accounts');
   if(state.demo||!state.connected)return;
   const previousJobs=new Map((state.jobs||[]).map(job=>[job.id,job.status]));
-  state.jobs=(data.items||[]).filter(j=>['import','push','verify','refresh_at','delete','move_group','delete_group'].includes(j.kind));
+  state.jobs=(data.items||[]).filter(j=>['import','push','verify','refresh_at','delete','move_group','delete_group','password_login','routing','enable','disable'].includes(j.kind));
   for(const job of state.jobs){
    const previous=state.notificationStatuses[job.id]??previousJobs.get(job.id);
    if(job.status!=='running'&&(previous===undefined||previous==='running'))state.notificationRead.delete(job.id);
@@ -432,29 +492,157 @@ function renderNotifications(error=''){
  $('#notification-dot').classList.toggle('hidden',unread===0);
  $('#notification-unread-count').textContent=unread?`${count(unread)} 条未读`:'暂无未读';
  $('#notifications-read-all').disabled=unread===0;
- const label=job=>job.kind==='push'?'账号推送':job.kind==='import'?'账号导入':job.kind==='move_group'?'移动账号分组':job.kind==='delete_group'?'删除分组并移动账号':job.kind==='delete'?'批量删除账号':job.kind==='refresh_at'?'刷新 AT':'刷新额度';
+ const label=job=>job.kind==='enable'?'批量启用账号':job.kind==='disable'?'批量停用账号':job.kind==='routing'?'批量修改线路/套餐':job.kind==='password_login'?'账号密码登录':job.kind==='push'?'账号推送':job.kind==='import'?'账号导入':job.kind==='move_group'?'移动账号分组':job.kind==='delete_group'?'删除分组并移动账号':job.kind==='delete'?'批量删除账号':job.kind==='refresh_at'?'刷新 AT':'刷新额度';
  const status=job=>job.status==='running'?'进行中':job.status==='completed'?'已完成':'已中断';
- const summary=job=>job.kind==='verify'?`额度刷新成功 ${count(job.succeeded)} · 失败 ${count(job.failed)}`:job.kind==='refresh_at'?`AT 刷新成功 ${count(job.succeeded)} · 失败 ${count(job.failed)}`:job.kind==='move_group'||job.kind==='delete_group'?`已移动 ${count(job.succeeded)} · 失败 ${count(job.failed)}`:job.kind==='delete'?`已删除 ${count(job.succeeded)} · 失败 ${count(job.failed)}`:`新增 ${count(job.imported)} · 重复 ${count(job.duplicates)} · 归属冲突 ${count(job.group_conflicts||0)} · 失败 ${count(job.failed)}`;
+ const summary=job=>job.kind==='enable'||job.kind==='disable'?`已${job.kind==='enable'?'启用':'停用'} ${count(job.succeeded)} · 失败 ${count(job.failed)}`:job.kind==='routing'?`已修改 ${count(job.succeeded)} · 失败 ${count(job.failed)}`:job.kind==='password_login'?`登录入池成功 ${count(job.succeeded)} · 等待验证 ${count(job.waiting||0)} · 失败 ${count(job.failed)}`:job.kind==='verify'?`额度刷新成功 ${count(job.succeeded)} · 失败 ${count(job.failed)}`:job.kind==='refresh_at'?`AT 刷新成功 ${count(job.succeeded)} · 失败 ${count(job.failed)}`:job.kind==='move_group'||job.kind==='delete_group'?`已移动 ${count(job.succeeded)} · 失败 ${count(job.failed)}`:job.kind==='delete'?`已删除 ${count(job.succeeded)} · 失败 ${count(job.failed)}`:`新增 ${count(job.imported)} · 重复 ${count(job.duplicates)} · 归属冲突 ${count(job.group_conflicts||0)} · 失败 ${count(job.failed)}`;
  $('#notification-list').innerHTML=error?`<div class="notification-empty">通知暂时无法加载：${escapeHTML(error)}</div>`:jobs.map(job=>`<article class="notification-item ${job.status!=='running'&&!state.notificationRead.has(job.id)?'is-unread':''}"><div class="notification-copy"><strong>${label(job)} · ${status(job)}</strong><span>${count(job.processed)} / ${count(job.total)} 条 · ${summary(job)}</span><time>${escapeHTML(date(job.updated_at))}</time></div><button class="text-button" data-notification-job="${escapeHTML(job.id)}">查看 ${icon('chevron')}</button></article>`).join('')||'<div class="notification-empty">暂无任务通知</div>';
 }
 function markAllNotificationsRead(){for(const job of state.jobs||[])if(job.status!=='running')state.notificationRead.add(job.id);saveNotificationState();renderNotifications();}
 function showJob(j){
  state.notificationStatuses[j.id]=j.status;state.notificationRead.add(j.id);saveNotificationState();renderNotifications();
- const fields=[['状态',j.status==='running'?'进行中':j.status==='completed'?'已完成':'已中断'],['已处理',`${j.processed} / ${j.total}`],...(j.kind==='verify'?[['额度刷新成功',j.succeeded]]:j.kind==='refresh_at'?[['AT 刷新成功',j.succeeded]]:j.kind==='move_group'||j.kind==='delete_group'?[['已移动',j.succeeded]]:j.kind==='delete'?[['已删除',j.succeeded]]:[['新增',j.imported],['重复',j.duplicates]]),['归属冲突（保留原组）',j.group_conflicts||0],['失败',j.failed]];
- const title=j.kind==='push'?'账号推送':j.kind==='import'?'账号导入':j.kind==='move_group'?'移动账号分组':j.kind==='delete_group'?'删除分组并移动账号':j.kind==='delete'?'批量删除账号':j.kind==='refresh_at'?'刷新 AT':'刷新额度';
- showDetail(`<h2>${title}进度</h2><p>关闭弹窗后任务继续运行，可从账号池页面查看进度。</p><div class="detail-grid">${fields.map(([label,value])=>`<div class="detail-item"><span>${label}</span><strong>${typeof value==='string'?escapeHTML(value):count(value)}</strong></div>`).join('')}</div>${j.message?`<p class="detail-error">${escapeHTML(j.message)}</p>`:''}<h3>失败明细</h3><p class="small muted">最多保留前 100 条失败原因。</p><div class="job-errors">${(j.errors||[]).map(e=>`<div class="job-error-item"><strong>${escapeHTML(e.email||e.account_id||'账号格式错误')}</strong><br>${escapeHTML(e.message)}</div>`).join('')||'<p>暂未记录失败。</p>'}</div><button class="button" data-job="${escapeHTML(j.id)}">刷新详情</button>${j.status==='running'?'':'<button class="button" id="job-refresh-list">刷新账号列表</button>'}`,'BACKGROUND TASK');
+ const fields=[['状态',j.status==='running'?'进行中':j.status==='completed'?'已完成':'已中断'],['已处理',`${j.processed} / ${j.total}`],...(j.kind==='enable'||j.kind==='disable'?[[j.kind==='enable'?'已启用':'已停用',j.succeeded]]:j.kind==='routing'?[['已修改',j.succeeded]]:j.kind==='password_login'?[['登录入池成功',j.succeeded],['等待额外验证',j.waiting||0]]:j.kind==='verify'?[['额度刷新成功',j.succeeded]]:j.kind==='refresh_at'?[['AT 刷新成功',j.succeeded]]:j.kind==='move_group'||j.kind==='delete_group'?[['已移动',j.succeeded]]:j.kind==='delete'?[['已删除',j.succeeded]]:[['新增',j.imported],['重复',j.duplicates]]),['归属冲突（保留原组）',j.group_conflicts||0],['失败',j.failed]];
+ const title=j.kind==='enable'?'批量启用账号':j.kind==='disable'?'批量停用账号':j.kind==='routing'?'批量修改线路/套餐':j.kind==='password_login'?'账号密码登录':j.kind==='push'?'账号推送':j.kind==='import'?'账号导入':j.kind==='move_group'?'移动账号分组':j.kind==='delete_group'?'删除分组并移动账号':j.kind==='delete'?'批量删除账号':j.kind==='refresh_at'?'刷新 AT':'刷新额度';
+ showDetail(`<h2>${title}进度</h2><p>关闭弹窗后任务继续运行，可从账号池页面查看进度。</p><div class="detail-grid">${fields.map(([label,value])=>`<div class="detail-item"><span>${label}</span><strong>${typeof value==='string'?escapeHTML(value):count(value)}</strong></div>`).join('')}</div>${j.message?`<p class="detail-error">${escapeHTML(j.message)}</p>`:''}<h3>处理明细</h3><p class="small muted">最多保留前 100 条失败或等待验证的原因。</p><div class="job-errors">${(j.errors||[]).map(e=>`<div class="job-error-item"><strong>${escapeHTML(e.email||e.account_id||'账号格式错误')}</strong><br>${escapeHTML(e.message)}</div>`).join('')||'<p>暂未记录失败。</p>'}</div><button class="button" data-job="${escapeHTML(j.id)}">刷新详情</button>${j.status==='running'?'':'<button class="button" id="job-refresh-list">刷新账号列表</button>'}${j.kind==='password_login'?'<button class="button" id="job-login-records">查看登录记录</button>':''}`,'BACKGROUND TASK');
  $('#detail-content').dataset.jobId=j.id;
+ $('#job-login-records')?.addEventListener('click',()=>showPasswordLoginRecords());
  $('#job-refresh-list')?.addEventListener('click',()=>{$('#detail-dialog').close();loadList('accounts',true);refreshMetrics();});
 }
+function renderAccountImportPreview(target,data){
+ const formats=Object.keys(data.formats||{}).join(' / ');
+ const errors=(data.errors||[]).map(item=>`<li>第 ${count(item.index)} 条：${escapeHTML(item.message)}</li>`).join('');
+ target.innerHTML=`<div class="import-preview-heading"><strong>${data.invalid?'解析完成，存在无效账号':'解析成功'}</strong><span>${escapeHTML(formats)}</span></div><div class="import-preview-counts"><span>识别 <b>${count(data.total)}</b> 个账号</span><span>有效 <b>${count(data.valid)}</b></span><span>无效 <b>${count(data.invalid)}</b></span><span>Web <b>${count(data.routes?.web||0)}</b></span><span>Codex <b>${count(data.routes?.codex||0)}</b></span></div>${errors?`<details class="import-preview-errors"><summary>查看解析错误（最多显示 20 条）</summary><ul>${errors}</ul></details>`:''}`;
+}
+// A preview is read-only. Its exact input is retained in this dialog only, so
+// submit cannot accidentally send another file while a stale preview completes.
+function accountImportPreview({target,button,read,onResult,allowPartial=false}){
+ let revision=0,timer=null,result=null,inflight=null,submitting=false;
+ const sessionVersion=state.sessionVersion;
+ const current=()=>target.isConnected&&$('#detail-dialog').open&&sessionVersion===state.sessionVersion;
+ const permitted=data=>data.valid>0&&(allowPartial||data.invalid===0);
+ const sync=()=>{if(button.isConnected)button.disabled=submitting||!result||result.revision!==revision||!permitted(result.data);};
+ async function execute(version){
+  try{
+   const request=await read();
+   if(version!==revision||!current())return null;
+   const data=await api(request.path,{method:'POST',body:request.body,timeout:300000});
+   if(version!==revision||!current())return null;
+   result={revision:version,data,request};renderAccountImportPreview(target,data);onResult?.(data);sync();return result;
+  }catch(error){
+   if(version===revision&&current()){result=null;target.textContent=error.message;sync();}
+   return null;
+  }
+ }
+ function run(){
+  if(inflight?.revision===revision)return inflight.promise;
+  const version=revision;
+  // Let an earlier upload finish before sending the latest edited input.
+  const preceding=inflight?.promise;
+  const promise=Promise.resolve(preceding).then(()=>version===revision&&current()?execute(version):null);
+  inflight={revision:version,promise};return promise;
+ }
+ function invalidate(delay=400){
+  revision++;result=null;clearTimeout(timer);sync();target.textContent='正在解析账号内容…';
+  timer=setTimeout(()=>{if(current())run();},delay);
+ }
+ sync();
+ return {invalidate,busy(value){submitting=value;sync();},async ensure(){
+  clearTimeout(timer);const version=revision;
+  const ready=result?.revision===version?result:await run();
+  if(!current()||revision!==version)throw new Error('账号内容已变化，请等待重新解析后再提交。');
+  if(!ready||!permitted(ready.data))throw new Error('请先提供可正确解析的账号内容。');
+  return ready;
+ }};
+}
+
 async function showImport(){
  if(state.demo||!state.connected){toast('请先连接真实服务再导入账号。');return;}
  const limit=Number(state.settings.find(item=>item.key==='CORE_IMPORT_MAX_MIB')?.value)||128;
  await loadAccountGroups();
- showDetail(`<h2>导入账号</h2><div class="oauth-methods"><span class="badge neutral">JSON 导入</span><button class="button" id="import-oauth" type="button">授权添加账号</button></div><label class="form-label" for="import-group">目标分组</label><select class="group-input" id="import-group">${accountGroupOptions(accountGroupState.selected||'ungrouped')}<option value="">按导出文件中的分组恢复（无分组则未分组）</option></select><p>支持 CPA 单账号、Sub2API 多账号、普通账号数组及 data 包装。保存完整凭据和原始账号元数据；每批提交 100 条，关闭弹窗后继续导入。</p><label class="form-label" for="import-file">选择 JSON 文件（最大 ${limit} MiB，可在设置修改）</label><input class="file-input" id="import-file" type="file" accept=".json,application/json"><textarea class="import-text" id="import-data" placeholder="粘贴 CPA / Sub2API / 账号 JSON" aria-label="账号 JSON"></textarea><p class="small muted">文件直接上传，不在浏览器中整体读取与解析。仅含 RT 而无 AT 的账号会明确提示失败。</p><div id="import-error" class="form-error" role="alert"></div><button class="button primary" id="import-submit">开始导入</button>`,'IMPORT ACCOUNTS');
- $('#import-oauth').onclick=showAccountAuthorization;
- let selectedFile=null;
- $('#import-file').onchange=event=>{selectedFile=null;const file=event.target.files[0];if(!file)return;if(file.size>limit*1024*1024){$('#import-error').textContent=`文件超过 ${limit} MiB`;event.target.value='';return;}selectedFile=file;$('#import-error').textContent='';$('#import-data').value='';$('#import-data').placeholder=`已选择 ${file.name}，点击开始导入。`;};
- $('#import-submit').onclick=async()=>{const button=$('#import-submit');button.disabled=true;$('#import-error').textContent='';try{const body=$('#import-data').value.trim()||selectedFile;if(!body)throw new Error('请选择文件或粘贴账号 JSON。');if(typeof body==='string'&&new Blob([body]).size>limit*1024*1024)throw new Error(`内容超过 ${limit} MiB`);const job=await api('/admin/accounts/import?'+new URLSearchParams({group_id:$('#import-group').value}),{method:'POST',body,timeout:300000});selectedFile=null;showJob(job);await refreshJobs();await loadList('accounts',true);}catch(error){if($('#import-error'))$('#import-error').textContent=error.message;else toast(error.message);}finally{if(button.isConnected)button.disabled=false;}};
+ showDetail(`<h2>导入账号</h2><div class="oauth-methods"><span class="badge neutral">JSON 导入</span><button class="button" id="import-oauth" type="button">授权添加账号</button><button class="button" id="import-password" type="button">账号密码导入</button><button class="text-button" id="import-login-records" type="button">登录记录</button></div><div class="oauth-fields"><div><label class="form-label" for="import-group">目标分组</label><select class="group-input" id="import-group">${accountGroupOptions(accountGroupState.selected||'ungrouped')}<option value="">按导出文件中的分组恢复（无分组则未分组）</option></select></div><div><label class="form-label" for="import-route">账号线路</label><select class="group-input" id="import-route"><option value="auto">自动识别（保留各账号线路）</option><option value="web">Web</option><option value="codex">Codex</option></select></div></div><p class="small muted" id="import-route-note">解析后会自动显示识别出的线路；混合文件默认保留各账号线路，也可手动统一指定。</p><p>支持 CPA 单账号、Sub2API 多账号、普通账号数组及 data 包装。保存完整凭据和原始账号元数据；每批提交 100 条，关闭弹窗后继续导入。</p><label class="form-label" for="import-file">选择 JSON 文件（最大 ${limit} MiB，可在设置修改）</label><input class="file-input" id="import-file" type="file" accept=".json,application/json"><textarea class="import-text" id="import-data" placeholder="粘贴 CPA / Sub2API / 账号 JSON" aria-label="账号 JSON"></textarea><section class="import-preview" id="import-preview" role="status" aria-live="polite">选择文件或粘贴内容后，显示识别结果。</section><p class="small muted">预览只解析，不导入、不远程登录或校验账号。识别数量是文件中的记录数，不是最终新增数量。无效记录会在导入结果中报错；修改线路不转换 AT/RT。已有重复身份仍沿用原号池线路与凭据，可在账号池中单独修改。</p><div id="import-error" class="form-error" role="alert"></div><button class="button primary" id="import-submit" disabled>开始导入</button>`,'IMPORT ACCOUNTS');
+ $('#import-oauth').onclick=showAccountAuthorization;$('#import-password').onclick=showPasswordLogin;$('#import-login-records').onclick=()=>showPasswordLoginRecords();
+ let selectedFile=null,manualRoute=false;
+ const route=$('#import-route'),button=$('#import-submit'),error=$('#import-error');
+ const routeNote=()=>{$('#import-route-note').textContent=route.value==='auto'?'保留各账号自动识别出的线路；无线路标识的普通 Token 账号默认 Web。':`本次新导入账号统一使用 ${route.value==='web'?'Web':'Codex'} 线路；只修改线路标记，不转换 AT/RT。`;};
+ const preview=accountImportPreview({target:$('#import-preview'),button,allowPartial:true,read:async()=>{
+  const text=$('#import-data').value.trim(),body=text||selectedFile;
+  if(!body)throw new Error('请选择文件或粘贴账号 JSON。');
+  if((typeof body==='string'?new Blob([body]).size:body.size)>limit*1024*1024)throw new Error(`内容超过 ${limit} MiB`);
+  return {path:'/admin/accounts/import/preview',body};
+ },onResult:data=>{if(!manualRoute){route.value=data.suggested_route||'auto';routeNote();}}});
+ const changed=()=>{manualRoute=false;route.value='auto';error.textContent='';routeNote();preview.invalidate();};
+ route.onchange=()=>{manualRoute=true;routeNote();};
+ $('#import-file').onchange=event=>{selectedFile=event.target.files[0]||null;$('#import-data').value='';changed();};
+ $('#import-data').oninput=changed;
+ button.onclick=async()=>{preview.busy(true);error.textContent='';try{
+  const ready=await preview.ensure();
+  const job=await api('/admin/accounts/import?'+new URLSearchParams({group_id:$('#import-group').value,route:route.value}),{method:'POST',body:ready.request.body,timeout:300000});
+  selectedFile=null;showJob(job);await refreshJobs();await loadList('accounts',true);
+ }catch(e){if(error.isConnected)error.textContent=e.message;else toast(e.message);}finally{preview.busy(false);}};
+}
+
+async function showPasswordLogin(){
+ const sessionVersion=state.sessionVersion;
+ if(!state.connected){showConnection();return;}
+ await loadAccountGroups();
+ const concurrency=Number(state.settings.find(item=>item.key==='CORE_VERIFY_CONCURRENCY')?.value)||50;
+ showDetail(`<h2>账号密码导入</h2><div class="oauth-methods"><button class="text-button" id="password-back" type="button">返回导入</button><button class="text-button" id="password-records" type="button">登录记录</button><span class="badge neutral">Web / Codex 授权</span></div><p>后台使用邮箱、密码和可选的 2FA 长期密钥登录，按所选线路获取对应的 AT、RT 后加入号池。需要额外邮箱或手机号验证时会结束本次处理并保留记录，不占用登录并发。需要时手动重试或点击浏览器授权即可。</p><form id="password-login-form"><div class="oauth-fields"><div><label class="form-label" for="password-mode">导入方式</label><select class="group-input" id="password-mode"><option value="single">单个账号</option><option value="batch">批量 JSON / TXT</option></select></div><div><label class="form-label" for="password-route">授权线路</label><select class="group-input" id="password-route"><option value="codex">Codex 账号</option><option value="web">Web 账号</option></select></div><div><label class="form-label" for="password-group">目标分组</label><select class="group-input" id="password-group">${accountGroupOptions(accountGroupState.selected||'ungrouped')}</select></div></div><div id="password-single"><label class="form-label" for="password-email">账号邮箱</label><input class="key-input" id="password-email" type="email" autocomplete="off" required><label class="form-label" for="password-value">账号密码</label><input class="key-input" id="password-value" type="password" autocomplete="new-password" required><label class="form-label" for="password-totp">2FA 长期密钥（选填）</label><input class="key-input" id="password-totp" type="password" autocomplete="off" placeholder="Base32 密钥或 otpauth:// 地址，不是 6 位验证码"></div><div id="password-batch" class="hidden"><label class="form-label" for="password-json">账号 JSON / TXT 文件</label><input id="password-file" type="file" accept=".json,.txt,application/json,text/plain"><label class="form-label" for="password-json">或粘贴 JSON / TXT</label><textarea class="import-text" id="password-json" rows="7" spellcheck="false" autocomplete="off" placeholder='[{"email":"you@example.com","password":"密码","totp_secret":"2FA长期密钥"}]'></textarea><p class="small muted">TXT 每行：邮箱----密码----2FA密钥（可选）----附加字段（可选）。自动跳过导出标题和表头；附加字段及原始账号行完整保存。</p></div><div class="oauth-fields"><div><label class="form-label" for="password-concurrency">登录并发</label><input class="group-input" id="password-concurrency" type="number" min="1" step="1" value="${concurrency}" required></div><div><label class="form-label" for="password-timeout">单账号超时（秒）</label><input class="group-input" id="password-timeout" type="number" min="1" step="1" value="180" required></div></div><p class="small muted">凭据会保存在服务数据库中；不会写入浏览器本地存储。登录成功不代表已通过生图验收。已有同线路账号更新凭据，保留分组和手动停用状态；不会自动覆盖另一条线路的凭据。本批所选线路统一应用于 JSON / TXT 账号。</p><section class="import-preview" id="password-preview" role="status" aria-live="polite">填写账号或选择文件后，显示识别结果。</section><div id="password-error" class="form-error" role="alert"></div><button class="button primary" type="submit" id="password-submit" disabled>后台登录并入池</button></form>`,'PASSWORD LOGIN');
+ $('#password-back').onclick=showImport;$('#password-records').onclick=()=>showPasswordLoginRecords();
+ const form=$('#password-login-form'),mode=$('#password-mode'),button=$('#password-submit'),error=$('#password-error');
+ const read=async()=>{
+  let payload;
+  if(mode.value==='single'){
+   if(!$('#password-email').value||!$('#password-value').value)throw new Error('请填写账号邮箱和密码。');
+   payload={accounts:[{email:$('#password-email').value,password:$('#password-value').value,totp_secret:$('#password-totp').value}]};
+  }else{
+   const file=$('#password-file').files[0],limit=(Number(state.settings.find(item=>item.key==='CORE_IMPORT_MAX_MIB')?.value)||128)*1024*1024;
+   if(file&&file.size>limit)throw new Error('文件超过账号导入大小限制');
+   const pasted=$('#password-json').value,text=pasted.trim()?pasted:(file?await file.text():'');
+   if(!text)throw new Error('请选择文件或粘贴 JSON / TXT');
+   if(new Blob([text]).size>limit)throw new Error('内容超过账号导入大小限制');
+   payload={accounts_text:text,source_filename:pasted.trim()?'':file?.name||''};
+  }
+  payload.route=$('#password-route').value;
+  return {path:'/admin/accounts/password-login/preview',payload,body:JSON.stringify(payload)};
+ };
+ const preview=accountImportPreview({target:$('#password-preview'),button,read});
+ mode.onchange=()=>{const batch=mode.value==='batch';$('#password-single').classList.toggle('hidden',batch);$('#password-batch').classList.toggle('hidden',!batch);$('#password-email').required=!batch;$('#password-value').required=!batch;error.textContent='';preview.invalidate(0);};
+ for(const id of ['password-email','password-value','password-totp','password-json'])$('#'+id).oninput=()=>{error.textContent='';preview.invalidate();};
+ $('#password-file').onchange=()=>{$('#password-json').value='';error.textContent='';preview.invalidate(0);};
+ $('#password-route').onchange=()=>preview.invalidate(0);
+ form.onsubmit=async event=>{
+  event.preventDefault();if(!form.reportValidity())return;
+  preview.busy(true);error.textContent='';
+  try{
+   const ready=await preview.ensure();
+   const job=await api('/admin/accounts/password-login',{method:'POST',body:JSON.stringify({...ready.request.payload,group_id:$('#password-group').value,concurrency:Number($('#password-concurrency').value),timeout_seconds:Number($('#password-timeout').value)}),timeout:60000});
+   if(state.sessionVersion!==sessionVersion)return;
+   form.reset();if(form.isConnected&&$('#detail-dialog').open)showJob(job);else toast('账号登录任务已启动，可从通知中心查看进度');await refreshJobs();
+  }catch(e){if(error.isConnected)error.textContent=e.message;else toast(e.message);}finally{preview.busy(false);}
+ };
+}
+
+async function showPasswordLoginRecords(before='',history=[]){
+ if(!state.connected){showConnection();return;}
+ const sessionVersion=state.sessionVersion;
+ try{
+  const data=await api('/admin/accounts/password-login?'+new URLSearchParams({before}));
+  if(sessionVersion!==state.sessionVersion)return;
+  const statuses={pending:'等待执行',running:'登录中',credentials_ready:'凭据待入池',succeeded:'已入池',waiting_verification:'等待额外验证',failed:'登录失败',interrupted:'已中断'};
+  showDetail(`<h2>账号登录记录</h2><p>显示处理阶段和结果，不展示密码、2FA 密钥或 Token。重试已取得凭据的任务会直接重新保存；重新登录已成功的账号，请回到账号密码导入重新提交。</p><div class="account-actions"><button class="button" id="login-records-new">账号密码导入</button><button class="button" id="login-records-oauth">浏览器授权</button><button class="button" id="login-records-refresh">刷新记录</button></div><div class="table-scroll" id="login-records-table"><table><thead><tr><th>账号 / 线路 / 分组</th><th>状态 / 阶段</th><th>处理结果</th><th>更新时间</th><th>操作</th></tr></thead><tbody>${(data.items||[]).map(item=>`<tr><td>${escapeHTML(item.email)}<div class="small muted">${item.route==='web'?'Web':'Codex'} · ${escapeHTML(accountGroupState.items?.find(g=>g.id===item.group_id)?.name||item.group_id)} · ${item.has_totp?'已配置 2FA':'无 2FA'}</div></td><td>${escapeHTML(statuses[item.status]||item.status)}<div class="small muted">${escapeHTML(item.stage||'—')}</div></td><td>${escapeHTML(item.message||'—')}</td><td>${date(item.updated_at)}</td><td><button class="text-button" data-login-retry="${escapeHTML(item.id)}" ${['pending','running','succeeded'].includes(item.status)?'disabled':''}>重试</button><button class="text-button" data-login-delete="${escapeHTML(item.id)}" ${['pending','running'].includes(item.status)?'disabled':''}>删除记录</button></td></tr>`).join('')||'<tr><td colspan="5">暂无记录</td></tr>'}</tbody></table></div><div class="account-actions"><button class="button" id="login-records-prev" ${history.length?'':'disabled'}>上一页</button><button class="button" id="login-records-next" ${data.next_cursor?'':'disabled'}>下一页</button></div><p class="small muted">“等待额外验证”已结束该次自动登录，不会持续重试或打开浏览器等待，可暂不处理。浏览器授权由你点击后开始新的流程。删除记录会移除该记录保存的凭据副本，不会删除号池中的账号。</p><div id="login-records-error" class="form-error" role="alert"></div>`,'LOGIN RECORDS');
+  const table=$('#login-records-table');
+  $('#login-records-new').onclick=showPasswordLogin;$('#login-records-oauth').onclick=showAccountAuthorization;
+  $('#login-records-refresh').onclick=()=>showPasswordLoginRecords(before,history);
+  $('#login-records-prev').onclick=()=>showPasswordLoginRecords(history[history.length-1],history.slice(0,-1));
+  $('#login-records-next').onclick=()=>showPasswordLoginRecords(data.next_cursor,[...history,before]);
+  table.onclick=async event=>{
+   const button=event.target.closest('[data-login-retry],[data-login-delete]');if(!button)return;button.disabled=true;
+   try{
+    if(button.dataset.loginRetry){const job=await api('/admin/accounts/password-login',{method:'POST',body:JSON.stringify({ids:[button.dataset.loginRetry]})});showJob(job);refreshJobs();}
+    else{await api('/admin/accounts/password-login/'+encodeURIComponent(button.dataset.loginDelete),{method:'DELETE'});await showPasswordLoginRecords(before,history);}
+   }catch(e){if($('#login-records-error'))$('#login-records-error').textContent=e.message;else toast(e.message);}finally{if(button.isConnected)button.disabled=false;}
+  };
+  if((data.items||[]).some(item=>['pending','running','credentials_ready'].includes(item.status)))setTimeout(()=>{if(table.isConnected&&$('#detail-dialog').open&&state.sessionVersion===sessionVersion)showPasswordLoginRecords(before,history);},2000);
+ }catch(e){toast(e.message);}
 }
 
 async function showAccountAuthorization(){
@@ -598,11 +786,16 @@ function renderExtraMetrics(m){
  const stages=Object.entries(u.stages||{}).sort((a,b)=>Number(b[1].mean_ms)-Number(a[1].mean_ms));const panel=$('.stage-panel');panel.classList.toggle('is-empty',stages.length===0);$('#stage-body').innerHTML=stages.map(([key,v])=>'<tr><td>'+escapeHTML(stageName(key))+'</td><td>'+count(v.count)+'</td><td>'+duration(v.mean_ms)+'</td><td>'+duration(v.max_ms)+'</td></tr>').join('')||'<tr><td colspan="4" class="empty-cell">有生成任务后显示阶段采样</td></tr>';
 }
 function stageName(key){return ({webdav_upload:'WebDAV 上传',webdav_wait:'WebDAV 排队',pow_solve:'PoW 计算',sse:'上游生成流',download:'图片下载',account_verify:'账号校验',download_wait:'下载排队',validation_wait:'解码排队'})[key]||key;}
+function inputDownloadDetails(row){
+ const items=row.input_downloads||[];if(!items.length)return '';
+ const phases={queue:'等待下载名额',headers:'建联与等待响应头',read:'读取与校验图片',complete:'完成'};
+ return '<details class="body-section"><summary>参考图下载诊断（'+items.length+' 次）</summary><p class="small muted">单张超时包含排队、重定向、建联和读取；请求响应头耗时包含代理连接与上游等待。仅记录主机名。</p>'+items.map((d,i)=>'<article class="attempt"><h3>'+escapeHTML((i+1)+'. '+d.host)+'</h3><p>'+escapeHTML(date(d.started_at))+' · '+escapeHTML(phases[d.phase]||d.phase)+(d.error_code?' · '+escapeHTML(d.error_code):'')+'</p><div class="stages-grid">'+[['总耗时',duration(d.duration_ms)],['下载排队',duration(d.queue_ms)],['建联与响应头',duration(d.headers_ms)],['读取与校验',duration(d.read_ms)],['读取字节数',count(d.bytes)],['HTTP 状态',d.http_status||'未收到'],['重定向次数',d.redirects||0]].map(([k,v])=>'<div><span>'+escapeHTML(k)+'</span><span>'+escapeHTML(String(v))+'</span></div>').join('')+'</div></article>').join('')+'</details>';
+}
 function bodySections(row){return '<h3>实际调用报文</h3><p class="small muted">保留调用方原始字段；长字符串点击后加载。异步创建响应与任务查询响应分别展示。升级前的日志可能没有原始报文。</p>'+[['request','请求体'],['response',row.is_async?'创建响应体':'响应体'],...(row.is_async?[['task_response','任务查询响应体（最近一次终态）']]:[])].map(([kind,label])=>'<details class="body-section" data-body-kind="'+kind+'"><summary>'+label+'</summary><div class="body-status">展开后读取</div><div class="json-tree hidden"></div><button type="button" class="raw-body-button">查看完整原文（按需加载）</button><pre class="raw-body hidden"></pre></details>').join('');}
 function appendImageDiagnostics(host,diagnostics,isFile=false){
  if(!diagnostics)return;
- const labels={stream:'上游生成流',poll:'结果补查',started_at:'开始时间',duration_ms:'耗时（毫秒）',http_status:'上游 HTTP 状态码',end_reason:'结束方式',bytes:'读取字节数',events:'事件数量',invalid_events:'无法解析的事件数',has_conversation:'已获取会话标识',image_refs:'生成图片标识数',tool_invoked:'已调用工具',server_tool_invoked:'上游结束元数据中的工具调用标记',turn_use_case:'上游任务用途',output_state:'生成流输出情况',policy_rejected:'安全审核拒绝',first_events:'开头事件摘要',last_events:'末尾事件摘要',offset_ms:'距流开始（毫秒）',type:'事件类型',operation:'补丁操作',path:'补丁路径',role:'消息角色',content_type:'内容类型',message_status:'消息状态',finish_reason:'结束原因',configured_timeout_ms:'补查配置预算（毫秒）',outcome:'补查结果',image_source:'图片命中来源',sources:'各补查接口',source:'接口',requests:'发起查询次数',responses:'收到 HTTP 响应次数',successful_responses:'成功读取次数',errors:'查询失败次数',canceled_requests:'收尾取消次数',http_statuses:'实际 HTTP 状态码分布',last_http_status:'最近实际 HTTP 状态码',last_error_code:'最近错误码',last_duration_ms:'最近查询耗时（毫秒）',last_response_bytes:'最近响应字节数',last_response:'最近响应摘要',result_type:'响应类型',matching_tasks:'匹配当前会话的任务数',messages:'消息数',roles:'消息角色',content_types:'内容类型',message_statuses:'消息状态',phase:'失败所在阶段',stream_started_at:'生成流请求开始时间',headers_at:'收到响应头时间',first_byte_at:'首包时间',last_byte_at:'最后收包时间',last_event_at:'最后有效事件时间',last_message_at:'最后消息变更时间',stream_bytes:'生成流接收字节数',stream_idle_ms:'流结束前无数据时长（毫秒）',message_idle_ms:'流结束前无消息变更时长（毫秒）',stream_complete:'已收到会话结束事件',stream_poll_requests:'流期间补查次数',poll_errors:'补查失败次数',last_poll_at:'最后补查时间',last_poll_error:'最近补查错误',stream_http_status:'生成流 HTTP 状态码',stream_events:'生成流事件数量',stream_done:'已收到流结束标记',stream_finished:'已收到完整最终回复',stream_end_reason:'生成流结束原因',poll_requests:'文件补查次数',primary_found:'已找到主文件标识',archive_found:'已找到素材 ZIP 标识',last_messages:'最近工具与最终回复摘要',status:'消息状态',text:'上游文字摘要',truncated:'正文已缩略'};
- const values={delta_encoding:'流编码声明',no_generation_observed:'未观察到生成输出',tool_without_image:'已调用工具但没有图片标识',text_only:'仅返回文字',policy_rejected:'安全审核拒绝',image_target_missing:'未取得所需参考图',upstream_stream_error:'生成流明确报错',done:'收到 [DONE]',message_stream_complete:'已收到会话结束事件',files_ready:'补查已找到完整文件，结束流等待',conversation_finished:'补查发现最终回复已结束',conversation_error:'补查发现明确上游错误',file_output_missing:'上游已结束但未提供完整文件',eof:'流关闭，未收到 [DONE]',hard_timeout:'上游流阶段硬超时',parent_timeout:'请求预算或调用方时限耗尽',request_cancelled:'调用方取消',image_found:'取得图片标识',timeout:'补查窗口耗尽',upstream_rate_limited:'上游限流',conversation:'会话接口',tasks:'任务接口',conversation_response:'会话响应',matching_task_response:'匹配当前会话的任务响应',no_matching_task:'未找到当前会话的任务',http_error:'上游 HTTP 错误',transport_error:'连接或读取失败',invalid_json:'无法解析 JSON',input_too_large:'提交给上游的消息过长',file_timeout:'文件任务总预算耗尽','context deadline exceeded':'总预算耗尽','context canceled':'任务取消'};
+ const labels={prepare:'会话准备',has_conduit_token:'已取得准备令牌',error_code:'错误码',stream:'上游生成流',poll:'结果补查',started_at:'开始时间',duration_ms:'耗时（毫秒）',http_status:'上游 HTTP 状态码',end_reason:'结束方式',bytes:'读取字节数',events:'事件数量',invalid_events:'无法解析的事件数',has_conversation:'已获取会话标识',image_refs:'生成图片标识数',tool_invoked:'已调用工具',server_tool_invoked:'上游结束元数据中的工具调用标记',turn_use_case:'上游任务用途',output_state:'生成流输出情况',policy_rejected:'安全审核拒绝',first_events:'开头事件摘要',last_events:'末尾事件摘要',offset_ms:'距流开始（毫秒）',type:'事件类型',operation:'补丁操作',path:'补丁路径',role:'消息角色',content_type:'内容类型',message_status:'消息状态',finish_reason:'结束原因',configured_timeout_ms:'补查配置预算（毫秒）',outcome:'补查结果',image_source:'图片命中来源',sources:'各补查接口',source:'接口',requests:'发起查询次数',responses:'收到 HTTP 响应次数',successful_responses:'成功读取次数',errors:'查询失败次数',canceled_requests:'收尾取消次数',http_statuses:'实际 HTTP 状态码分布',last_http_status:'最近实际 HTTP 状态码',last_error_code:'最近错误码',last_duration_ms:'最近查询耗时（毫秒）',last_response_bytes:'最近响应字节数',last_response:'最近响应摘要',result_type:'响应类型',matching_tasks:'匹配当前会话的任务数',messages:'消息数',roles:'消息角色',content_types:'内容类型',message_statuses:'消息状态',phase:'失败所在阶段',stream_started_at:'生成流请求开始时间',headers_at:'收到响应头时间',first_byte_at:'首包时间',last_byte_at:'最后收包时间',last_event_at:'最后有效事件时间',last_message_at:'最后消息变更时间',stream_bytes:'生成流接收字节数',stream_idle_ms:'流结束前无数据时长（毫秒）',message_idle_ms:'流结束前无消息变更时长（毫秒）',stream_complete:'已收到会话结束事件',stream_poll_requests:'流期间补查次数',poll_errors:'补查失败次数',last_poll_at:'最后补查时间',last_poll_error:'最近补查错误',stream_http_status:'生成流 HTTP 状态码',stream_events:'生成流事件数量',stream_done:'已收到流结束标记',stream_finished:'已收到完整最终回复',stream_end_reason:'生成流结束原因',poll_requests:'文件补查次数',primary_found:'已找到主文件标识',archive_found:'已找到素材 ZIP 标识',last_messages:'最近工具与最终回复摘要',status:'消息状态',text:'上游文字摘要',truncated:'正文已缩略'};
+ const values={token_ready:'准备令牌就绪',token_optional:'准备成功但令牌为空，兼容继续提交',invalid_response:'准备响应无效',request_failed:'准备请求失败',upstream_error:'上游明确错误',delta_encoding:'流编码声明',no_generation_observed:'未观察到生成输出',tool_without_image:'已调用工具但没有图片标识',text_only:'仅返回文字',policy_rejected:'安全审核拒绝',image_target_missing:'未取得所需参考图',upstream_stream_error:'生成流明确报错',done:'收到 [DONE]',message_stream_complete:'已收到会话结束事件',files_ready:'补查已找到完整文件，结束流等待',conversation_finished:'补查发现最终回复已结束',conversation_error:'补查发现明确上游错误',file_output_missing:'上游已结束但未提供完整文件',eof:'流关闭，未收到 [DONE]',hard_timeout:'上游流阶段硬超时',parent_timeout:'请求预算或调用方时限耗尽',request_cancelled:'调用方取消',image_found:'取得图片标识',timeout:'补查窗口耗尽',upstream_rate_limited:'上游限流',conversation:'会话接口',tasks:'任务接口',conversation_response:'会话响应',matching_task_response:'匹配当前会话的任务响应',no_matching_task:'未找到当前会话的任务',http_error:'上游 HTTP 错误',transport_error:'连接或读取失败',invalid_json:'无法解析 JSON',input_too_large:'提交给上游的消息过长',file_timeout:'文件任务总预算耗尽','context deadline exceeded':'总预算耗尽','context canceled':'任务取消'};
  const translated=value=>{
   if(Array.isArray(value))return value.map(translated);
   if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).map(([key,item])=>[Object.hasOwn(labels,key)?labels[key]:key,translated(item)]));

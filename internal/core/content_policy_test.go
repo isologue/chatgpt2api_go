@@ -15,6 +15,7 @@ const liveSafetyRefusal = "非常抱歉，生成的图片可能违反了关于�
 func TestContentPolicyWording(t *testing.T) {
 	for _, text := range []string{
 		liveSafetyRefusal,
+		"Но не могу менять ФИО в медицинской справке или создавать изменённую копию официального документа.",
 		"非常抱歉，生成的图片可能违反了关于裸露、色情或情色内容的防护限制。",
 		"抱歉，该请求可能触发了我们关于暴力内容的安全准则，请修改提示词。",
 		"你的请求不符合我们的内容政策，无法继续生成。",
@@ -40,6 +41,7 @@ func TestContentPolicyWording(t *testing.T) {
 	}
 	for _, text := range []string{
 		"无法直接生成图片，可以帮你优化提示词。",
+		"Не могу менять размер изображения из-за технической ошибки.",
 		"No image was generated. Please try again.",
 		"图片下载失败，请重试", "上游生成流硬超时", "安全审核服务连接超时", "token invalidated (/backend-api/me)",
 		"Your account was deactivated for violating our usage policies.",

@@ -248,7 +248,7 @@ func parseText(body map[string]json.RawMessage, kind string) (textInput, bool, e
 	if v, ok := body["stream"]; ok && json.Unmarshal(v, &stream) != nil {
 		return in, false, Err(400, "invalid_stream", "stream 应为布尔值")
 	}
-	unsupported := []string{"functions", "function_call", "conversation", "audio", "modalities", "temperature", "top_p", "top_k", "max_tokens", "max_completion_tokens", "stop", "stop_sequences", "seed", "presence_penalty", "frequency_penalty", "logprobs", "top_logprobs"}
+	unsupported := []string{"functions", "function_call", "conversation", "audio", "modalities", "temperature", "top_p", "top_k", "max_completion_tokens", "stop", "stop_sequences", "seed", "presence_penalty", "frequency_penalty", "logprobs", "top_logprobs"}
 	if kind == "responses" {
 		// These are valid Responses envelope fields even though the legacy
 		// conversation upstream does not use them directly.

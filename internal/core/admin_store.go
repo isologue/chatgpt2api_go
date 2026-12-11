@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"github.com/jackc/pgx/v5"
 	"io"
-	"time"
 )
 
 // 身份有值时按身份去重；未知身份仍按 AT 指纹去重。在线导入不会覆盖正在使用的旋转凭据。
@@ -113,41 +112,16 @@ func (s *Postgres) InsertManagedAccounts(ctx context.Context, accounts []Account
 	return inserted, nil
 }
 func (s *Postgres) SetAccountEnabled(ctx context.Context, id string, enabled bool) error {
-	// 管理停用标记优先于在途账号快照，防止旧的成功写回意外恢复账号。
-	var disabled *bool
-	if !enabled {
-		v := false
-		disabled = &v
-	}
-	tag, err := s.db.Exec(ctx, "UPDATE core_accounts SET managed_enabled=$2,data=jsonb_set(jsonb_set(data,'{enabled}',to_jsonb($3::boolean)),'{revision}',to_jsonb($4::bigint)),updated_at=now() WHERE id=$1", id, disabled, enabled, time.Now().UnixNano())
-	if err == nil && tag.RowsAffected() == 0 {
+	changes, err := s.setAccountEnabledBatch(ctx, []string{id}, enabled)
+	if err == nil && len(changes) == 0 {
 		return pgx.ErrNoRows
 	}
 	return err
 }
+
 func (s *Postgres) SetAccountRouting(ctx context.Context, id string, route, plan *string) error {
-	var current []byte
-	if err := s.db.QueryRow(ctx, "SELECT data FROM core_accounts WHERE id=$1", id).Scan(&current); err != nil {
-		return err
-	}
-	var fields map[string]any
-	if err := json.Unmarshal(current, &fields); err != nil {
-		return err
-	}
-	if route != nil {
-		fields["route"] = *route
-	}
-	if plan != nil {
-		fields["plan"] = *plan
-	}
-	// 与运行态 SaveAccount 的版本条件保持一致，避免在途请求用旧快照覆盖管理修改。
-	fields["revision"] = time.Now().UnixNano()
-	raw, err := json.Marshal(fields)
-	if err != nil {
-		return err
-	}
-	tag, err := s.db.Exec(ctx, "UPDATE core_accounts SET data=$2,updated_at=now() WHERE id=$1", id, raw)
-	if err == nil && tag.RowsAffected() == 0 {
+	changed, err := s.setAccountRoutingBatch(ctx, []string{id}, route, plan)
+	if err == nil && len(changed) == 0 {
 		return pgx.ErrNoRows
 	}
 	return err
@@ -176,13 +150,17 @@ func (s *Postgres) AccountIDs(ctx context.Context, after string, limit int) ([]s
 	}
 	return ids, rows.Err()
 }
-func (s *Postgres) AccountIDsMatching(ctx context.Context, after string, limit int, search, status string) ([]string, error) {
+func accountIDsMatchingQuery(ctx context.Context, after string, limit any, search, status string) (string, []any) {
 	args := []any{after, accountSearchPattern(search), status, limit, selectionGroup(ctx)}
 	importClause := accountImportSQL(selectedAccountImportRange(ctx), &args)
 	route, plan := selectedAccountRouting(ctx)
 	routeArg, planArg := len(args)+1, len(args)+2
 	args = append(args, route, plan)
-	rows, err := s.db.Query(ctx, fmt.Sprintf(`SELECT id FROM core_accounts WHERE id>$1 AND ($2='' OR COALESCE(data->>'email','') ILIKE $2 OR id ILIKE $2)`+availabilitySQL("3")+accountGroupSQL(selectionGroup(ctx), "5")+importClause+` AND ($%d='' OR COALESCE(NULLIF(data->>'route',''),'web')=$%d) AND ($%d='' OR COALESCE(data->>'plan','')=$%d) ORDER BY id LIMIT $4`, routeArg, routeArg, planArg, planArg), args...)
+	return fmt.Sprintf(`SELECT id FROM core_accounts WHERE id>$1 AND ($2='' OR COALESCE(data->>'email','') ILIKE $2 OR id ILIKE $2)`+availabilitySQL("3")+accountGroupSQL(selectionGroup(ctx), "5")+importClause+` AND ($%d='' OR COALESCE(NULLIF(data->>'route',''),'web')=$%d) AND ($%d='' OR COALESCE(data->>'plan','')=$%d) ORDER BY id LIMIT $4`, routeArg, routeArg, planArg, planArg), args
+}
+func (s *Postgres) AccountIDsMatching(ctx context.Context, after string, limit int, search, status string) ([]string, error) {
+	query, args := accountIDsMatchingQuery(ctx, after, limit, search, status)
+	rows, err := s.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -271,7 +249,7 @@ func (s *Postgres) ListAdminJobs(ctx context.Context) ([]adminJob, error) {
 	return s.listAdminJobs(ctx, "SELECT data FROM core_admin_jobs ORDER BY created_at DESC,id DESC LIMIT 20")
 }
 func (s *Postgres) ListAccountJobs(ctx context.Context) ([]adminJob, error) {
-	return s.listAdminJobs(ctx, "SELECT data FROM core_admin_jobs WHERE kind IN ('import','push','verify','refresh_at','delete','move_group','delete_group') ORDER BY created_at DESC,id DESC LIMIT 20")
+	return s.listAdminJobs(ctx, "SELECT data FROM core_admin_jobs WHERE kind IN ('import','push','verify','refresh_at','delete','move_group','delete_group','password_login','routing','enable','disable') ORDER BY created_at DESC,id DESC LIMIT 20")
 }
 func (s *Postgres) latestCleanupJobs(ctx context.Context) ([]adminJob, error) {
 	return s.listAdminJobs(ctx, "SELECT DISTINCT ON (kind) data FROM core_admin_jobs WHERE kind IN ('cleanup_images','cleanup_logs') ORDER BY kind,created_at DESC,id DESC")
@@ -297,6 +275,11 @@ func (s *Postgres) listAdminJobs(ctx context.Context, query string) ([]adminJob,
 	return out, rows.Err()
 }
 func (s *Postgres) RecoverAdminJobs(ctx context.Context) error {
+	if _, err := s.db.Exec(ctx, `UPDATE core_account_logins SET status=CASE WHEN tokens IS NULL THEN 'interrupted' ELSE 'credentials_ready' END,
+ stage='',error_code='login_interrupted',message='服务重启中断了登录任务，可重试；已取得的凭据会优先保存',updated_at=now()
+ WHERE status IN ('pending','running')`); err != nil {
+		return err
+	}
 	_, err := s.db.Exec(ctx, "UPDATE core_admin_jobs SET status='failed',data=data || jsonb_build_object('status','failed','message','服务重启中断了任务，已完成的导入或校验结果保留，可重新提交','updated_at',now()),updated_at=now() WHERE status='running'")
 	return err
 }

@@ -31,7 +31,7 @@ func TestRequestLogKindIndependentOfModelAndAsync(t *testing.T) {
 					t.Fatal(err)
 				}
 				v := values.([]any)
-				if len(v) != 19 || v[17] != tt.want || v[8] != async {
+				if len(v) != 20 || v[17] != tt.want || v[8] != async {
 					t.Fatal(v)
 				}
 			})

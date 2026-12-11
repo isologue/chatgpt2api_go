@@ -76,6 +76,21 @@ func TestTextParseHistoryAndUnsupportedContent(t *testing.T) {
 	if err != nil || !in.Search || len(in.Messages) != 2 {
 		t.Fatal(in, err)
 	}
+	// max_tokens 是兼容性忽略字段：既不报错，也不进入内部请求结构。
+	for _, kind := range []string{"chat", "responses", "search", "messages"} {
+		raw := `{"max_tokens":128,"messages":[{"role":"user","content":"hello"}],"input":"hello","prompt":"hello"}`
+		in, _, err := parse(raw, kind)
+		if err != nil {
+			t.Fatalf("%s should ignore max_tokens: %v", kind, err)
+		}
+		encoded, err := json.Marshal(in)
+		if err != nil || strings.Contains(string(encoded), `"max_tokens"`) {
+			t.Fatalf("max_tokens leaked into parsed request for %s: %s (%v)", kind, encoded, err)
+		}
+	}
+	if _, _, err := parse(`{"input":"x","max_completion_tokens":128}`, "responses"); err == nil || AsError(err).Code != "unsupported_parameter" {
+		t.Fatalf("max_completion_tokens should remain unsupported: %v", err)
+	}
 	for _, raw := range []string{`{"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"x"}}]}]}`, `{"messages":[{"role":"tool","content":"tool"}]}`, `{"input":"x","previous_response_id":"r"}`, `{"input":"x","tools":[{"type":"function"}]}`} {
 		if _, _, err = parse(raw, "responses"); err == nil {
 			t.Fatal("accepted unsupported input", raw)

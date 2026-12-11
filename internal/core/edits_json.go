@@ -285,6 +285,9 @@ func (a *API) editJSONBody(w http.ResponseWriter, r *http.Request, c Config, raw
 		}
 	}
 	req.cleanup = cleanup
+	if capture, ok := ctx.Value(wireCaptureKey{}).(*wireCapture); ok {
+		req.inputDownloads = append([]InputDownloadDiagnostics(nil), capture.inputDownloads...)
+	}
 	// 与 multipart 相同，指纹包含实际输入内容，而不是随机临时路径。
 	r = r.WithContext(context.WithValue(ctx, requestHashKey{}, hashEditRequest(req)))
 	a.serveSubmission(w, r, req)
@@ -314,6 +317,18 @@ func (a *API) downloadEditInput(ctx context.Context, link, target string, c Conf
 	if err != nil {
 		return editInput{}, err
 	}
+	diagnostic := InputDownloadDiagnostics{Host: u.Hostname(), StartedAt: time.Now(), Phase: "queue"}
+	defer func() {
+		diagnostic.DurationMS = float64(time.Since(diagnostic.StartedAt).Microseconds()) / 1000
+		if resultErr != nil {
+			diagnostic.ErrorCode = AsError(resultErr).Code
+		} else {
+			diagnostic.Phase = "complete"
+		}
+		if capture, ok := ctx.Value(wireCaptureKey{}).(*wireCapture); ok {
+			capture.inputDownloads = append(capture.inputDownloads, diagnostic)
+		}
+	}()
 	if maxBytes <= 0 {
 		return editInput{}, Err(413, "edit_too_large", "参考图片与遮罩总大小超过配置上限")
 	}
@@ -337,7 +352,9 @@ func (a *API) downloadEditInput(ctx context.Context, link, target string, c Conf
 	var routeSession *session
 	if n, ok := a.Engine.Generator.(*Native); ok {
 		n.downloadWaiting.Add(1)
+		queueStart := time.Now()
 		err = n.downloads.Acquire(ctx)
+		diagnostic.QueueMS = float64(time.Since(queueStart).Microseconds()) / 1000
 		n.downloadWaiting.Add(-1)
 		if err != nil {
 			return editInput{}, err
@@ -351,6 +368,8 @@ func (a *API) downloadEditInput(ctx context.Context, link, target string, c Conf
 	var body io.ReadCloser
 	var length int64
 	for redirects := 0; ; redirects++ {
+		diagnostic.Redirects = redirects
+		diagnostic.Phase = "headers"
 		var status int
 		var location string
 		if routeSession != nil {
@@ -359,7 +378,9 @@ func (a *API) downloadEditInput(ctx context.Context, link, target string, c Conf
 				return editInput{}, Err(400, "invalid_image_url", "参考图片 URL 无效")
 			}
 			req.Header.Set("User-Agent", defaultUA)
+			headersStart := time.Now()
 			resp, e := routeSession.do(req)
+			diagnostic.HeadersMS += float64(time.Since(headersStart).Microseconds()) / 1000
 			if e != nil {
 				if ctx.Err() != nil {
 					return editInput{}, Err(504, "image_input_download_timeout", "参考图片下载超时或已取消")
@@ -378,12 +399,15 @@ func (a *API) downloadEditInput(ctx context.Context, link, target string, c Conf
 				return editInput{}, Err(400, "invalid_image_url", "参考图片 URL 无效")
 			}
 			client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+			headersStart := time.Now()
 			resp, e := client.Do(req)
+			diagnostic.HeadersMS += float64(time.Since(headersStart).Microseconds()) / 1000
 			if e != nil {
 				return editInput{}, Err(502, "image_input_download_failed", "参考图片下载连接失败")
 			}
 			body, length, status, location = resp.Body, resp.ContentLength, resp.StatusCode, resp.Header.Get("Location")
 		}
+		diagnostic.HTTPStatus = status
 		if status >= 300 && status < 400 {
 			body.Close()
 			next, e := u.Parse(location)
@@ -403,7 +427,11 @@ func (a *API) downloadEditInput(ctx context.Context, link, target string, c Conf
 		break
 	}
 	defer body.Close()
-	return writeEditInput(ctx, body, length, target, mask, maxBytes, Err(502, "image_input_download_failed", "参考图片下载中断或内容不完整"))
+	diagnostic.Phase = "read"
+	readStart := time.Now()
+	input, resultErr = writeEditInput(ctx, inputDownloadReader{Reader: body, bytes: &diagnostic.Bytes}, length, target, mask, maxBytes, Err(502, "image_input_download_failed", "参考图片下载中断或内容不完整"))
+	diagnostic.ReadMS = float64(time.Since(readStart).Microseconds()) / 1000
+	return input, resultErr
 }
 
 // URL 下载和 Data URL 解码使用同一套实际格式、容量、像素和遮罩校验。

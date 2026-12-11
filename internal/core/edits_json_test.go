@@ -53,6 +53,9 @@ func TestJSONEditCallerShapeAndExactWire(t *testing.T) {
 			store := &captureTestStore{memoryStore: newMemoryStore(), payloads: map[string]payloadRecord{}}
 			gen := generateFunc(func(_ context.Context, _ Account, r Request, _ map[string]float64) ([]Artifact, error) {
 				calls.Add(1)
+				if len(r.inputDownloads) != 1 || r.inputDownloads[0].Phase != "complete" || r.inputDownloads[0].Bytes != int64(len(imageBytes)) || r.inputDownloads[0].Redirects != 1 {
+					t.Errorf("missing input download diagnostic: %+v", r.inputDownloads)
+				}
 				if r.Model != "gpt-image-2.6" || r.UpstreamModel != "gpt-6" || r.N != 1 || len(r.inputs) != 1 || r.Size != "1024x1024" {
 					t.Errorf("wrong request: %+v", r)
 				}

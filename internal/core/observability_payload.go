@@ -30,6 +30,7 @@ type wireCapture struct {
 	requestFile, contentType string
 	id, kind                 string
 	request                  []byte
+	inputDownloads           []InputDownloadDiagnostics
 }
 type payloadRecord struct {
 	RequestFile, ContentType string
@@ -120,6 +121,7 @@ func (a *API) logRejectedRequest(r *http.Request, c *wireCapture) {
 		// 只在拒绝时提取列表元数据，不给正常请求增加一次 JSON 扫描。
 		_ = json.Unmarshal(c.request, &req)
 	}
+	req.inputDownloads = append([]InputDownloadDiagnostics(nil), c.inputDownloads...)
 	if req.requestKind == "" {
 		req.requestKind = "image"
 	}

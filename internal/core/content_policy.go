@@ -10,6 +10,7 @@ const contentPolicyMessage = "非常抱歉，该提示可能违反了我们的�
 // 错误码和审核标记优先；文案兜底要求拒绝/违规语义与政策或敏感主题同时出现。
 // 不检查请求提示词，也不把普通 is_error、403、工具调用失败当成审核拒绝。
 var policyTextPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)не могу (?:менять|изменять|подделывать).{0,80}(?:фио|имя|данные).{0,80}(?:медицинск.{0,20}справк|официальн.{0,20}документ)`),
 	regexp.MustCompile(`(?i)\b(?:content[_ -]policy[_ -]violation|moderation[_ -]blocked|safety[_ -]violation|unsafe[_ -]prompt)\b`),
 	regexp.MustCompile(`(?i)(?:violat\w*|against|rejected by|blocked by).{0,120}(?:(?:content|safety|usage) (?:policy|policies|guidelines)|guardrails|safety (?:restrictions|standards|rules))`),
 	regexp.MustCompile(`(?i)(?:(?:content|safety|usage) (?:policy|policies|guidelines)|guardrails|safety (?:restrictions|standards|rules)).{0,120}(?:violat\w*|reject\w*|block\w*|prevent\w*|disallow\w*)`),
