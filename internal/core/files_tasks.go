@@ -367,7 +367,7 @@ func (e *Engine) runExport(db *Postgres, g fileGenerator, task exportTask, req R
 			e.Stats.PersistenceErrors.Add(1)
 		}
 		done()
-		attempt := Attempt{AccountID: account.ID, Email: account.Email, Started: started, DurationMS: time.Since(started).Milliseconds(), Stages: stages, FileDiagnostics: diagnostics}
+		attempt := Attempt{AccountID: account.ID, Email: account.Email, GroupID: account.GroupID, GroupName: account.GroupName, Started: started, DurationMS: time.Since(started).Milliseconds(), Stages: stages, FileDiagnostics: diagnostics}
 		diagnostics.EndReason = "succeeded"
 		if ae != nil {
 			attempt.Code = ae.Code

@@ -57,7 +57,11 @@ type accountGroup struct {
 	Revision    int64  `json:"revision"`
 	Count       int    `json:"account_count"`
 }
-type importGroupStats struct{ Conflicts int }
+type accountGroupAssignment struct{ ID, GroupID, GroupName string }
+type importGroupStats struct {
+	Conflicts int
+	Groups    []accountGroupAssignment
+}
 type accountImportScope struct {
 	GroupID  string
 	PushID   string
@@ -260,6 +264,9 @@ func (a *API) saveAccountGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
+	// 串行提交分组管理与内存更新，避免并发改名/导入后缓存次序颠倒。
+	a.Engine.accountOps.Lock()
+	defer a.Engine.accountOps.Unlock()
 	g := accountGroup{ID: id, Name: in.Name, Description: in.Description, State: "active"}
 	var err error
 	if r.Method == "POST" {
@@ -275,6 +282,7 @@ func (a *API) saveAccountGroup(w http.ResponseWriter, r *http.Request) {
 		groupError(w, err)
 		return
 	}
+	a.Engine.Pool.setGroupName(g.ID, g.Name)
 	sendJSON(w, 200, g)
 }
 func validGroupSelection(ids []string, all bool, search, status, group string) bool {
@@ -304,6 +312,17 @@ func (s *Postgres) moveGroupBatch(ctx context.Context, ids []string, target stri
 	return int(result.RowsAffected()), tx.Commit(ctx)
 }
 func (a *API) runGroupMove(s *Postgres, j *adminJob, ids []string, all bool, q consoleQuery, target, deleteSource string) {
+	// 只在管理任务开始时读取名称，不给每次生成增加数据库查询。
+	var targetName string
+	lookup, finish := context.WithTimeout(a.Engine.root, 5*time.Second)
+	nameErr := s.db.QueryRow(lookup, "SELECT name FROM core_account_groups WHERE id=$1", target).Scan(&targetName)
+	finish()
+	if nameErr != nil {
+		j.Status = "failed"
+		j.Message = "读取目标分组失败"
+		a.saveJob(s, j)
+		return
+	}
 	cursor := ""
 	for {
 		if a.Engine.root.Err() != nil {
@@ -322,7 +341,12 @@ func (a *API) runGroupMove(s *Postgres, j *adminJob, ids []string, all bool, q c
 		}
 		if err == nil && len(page) > 0 {
 			var n int
+			a.Engine.accountOps.Lock()
 			n, err = s.moveGroupBatch(ctx, page, target)
+			if err == nil {
+				a.Engine.Pool.updateAccountGroups(page, target, targetName)
+			}
+			a.Engine.accountOps.Unlock()
 			if err == nil {
 				j.Processed += len(page)
 				j.Succeeded += n

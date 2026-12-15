@@ -27,13 +27,21 @@ func imageToolRateLimit(message map[string]any) *APIError {
 		if role == "assistant" {
 			// 完整可见最终回复单独按明确额度断言识别，不能扫描隐藏推理。
 			text = visibleText(message)
-			if !assistantImageQuotaRejection(text) {
+			if !assistantImageQuotaRejection(text) && !imageFreeQueueRejection(text) {
 				return nil
 			}
-		} else if !upstreamQuotaRejection(text) {
+		} else if !upstreamQuotaRejection(text) && !imageFreeQueueRejection(text) {
 			return nil
 		}
-		err := upstreamError(429, compactJSON(map[string]any{"error": map[string]any{"code": "image_quota_or_rate_limit", "message": text}}))
+		reason := "image_quota_or_rate_limit"
+		queueBusy := imageFreeQueueRejection(text)
+		if queueBusy {
+			reason = "image_free_queue"
+		}
+		err := upstreamError(429, compactJSON(map[string]any{"error": map[string]any{"code": reason, "message": text}}))
+		if queueBusy && err.RateLimited {
+			err.Message = "上游免费生图通道排队中，请稍后重试"
+		}
 		err.rawResponse, err.rawResponseTruncated = boundedRawResponse(compactJSON(message))
 		return err
 	}
@@ -130,6 +138,9 @@ func imageTargetMissingError(message map[string]any) *APIError {
 
 func imageToolFailure(message map[string]any) *APIError {
 	if err := imageToolRateLimit(message); err != nil {
+		return err
+	}
+	if err := imageOperationalFailure(message); err != nil {
 		return err
 	}
 	role := str(obj(message["author"])["role"])

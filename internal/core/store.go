@@ -134,7 +134,7 @@ func (s *Postgres) Close() {
 	}
 }
 func (s *Postgres) LoadAccounts(ctx context.Context) ([]Account, error) {
-	rows, err := s.db.Query(ctx, "SELECT data || jsonb_build_object('enabled',COALESCE(managed_enabled,(data->>'enabled')::boolean,false)), group_id FROM core_accounts")
+	rows, err := s.db.Query(ctx, "SELECT c.data || jsonb_build_object('enabled',COALESCE(c.managed_enabled,(c.data->>'enabled')::boolean,false)), c.group_id,g.name FROM core_accounts c JOIN core_account_groups g ON g.id=c.group_id")
 	if err != nil {
 		return nil, err
 	}
@@ -142,15 +142,15 @@ func (s *Postgres) LoadAccounts(ctx context.Context) ([]Account, error) {
 	var out []Account
 	for rows.Next() {
 		var b []byte
-		var groupID string
+		var groupID, groupName string
 		var a Account
-		if err = rows.Scan(&b, &groupID); err != nil {
+		if err = rows.Scan(&b, &groupID, &groupName); err != nil {
 			return nil, err
 		}
 		if err = json.Unmarshal(b, &a); err != nil {
 			return nil, err
 		}
-		a.GroupID = groupID
+		a.GroupID, a.GroupName = groupID, groupName
 		out = append(out, a)
 	}
 	return out, rows.Err()

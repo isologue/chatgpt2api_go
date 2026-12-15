@@ -29,6 +29,25 @@ func (s *Postgres) InsertManagedAccounts(ctx context.Context, accounts []Account
 			return nil, err
 		}
 	}
+	names := map[string]string{}
+	nameRows, err := tx.Query(ctx, "SELECT id,name FROM core_account_groups WHERE id=ANY($1)", groups)
+	if err != nil {
+		return nil, err
+	}
+	for nameRows.Next() {
+		var id, name string
+		if err = nameRows.Scan(&id, &name); err != nil {
+			nameRows.Close()
+			return nil, err
+		}
+		names[id] = name
+	}
+	err = nameRows.Err()
+	nameRows.Close()
+	if err != nil {
+		return nil, err
+	}
+	var groupChanges []accountGroupAssignment
 	batch := &pgx.Batch{}
 	for i, a := range accounts {
 		a.IdentityID = accountIdentity(a.AccessToken)
@@ -55,7 +74,7 @@ func (s *Postgres) InsertManagedAccounts(ctx context.Context, accounts []Account
 			return nil, err
 		}
 		a.IdentityID = accountIdentity(a.AccessToken)
-		a.GroupID = groups[i]
+		a.GroupID, a.GroupName = groups[i], names[groups[i]]
 		inserted = append(inserted, a)
 	}
 	if err = results.Close(); err != nil {
@@ -78,6 +97,7 @@ func (s *Postgres) InsertManagedAccounts(ctx context.Context, accounts []Account
 			if _, err = tx.Exec(ctx, "UPDATE core_accounts SET group_id=$2,updated_at=now() WHERE id=$1", canonical.ID, targetGroup); err != nil {
 				return nil, err
 			}
+			groupChanges = append(groupChanges, accountGroupAssignment{ID: canonical.ID, GroupID: targetGroup, GroupName: names[targetGroup]})
 		} else if currentGroup != targetGroup && scope != nil && scope.Stats != nil {
 			scope.Stats.Conflicts++
 		}
@@ -108,6 +128,9 @@ func (s *Postgres) InsertManagedAccounts(ctx context.Context, accounts []Account
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err
+	}
+	if scope != nil && scope.Stats != nil {
+		scope.Stats.Groups = append(scope.Stats.Groups, groupChanges...)
 	}
 	return inserted, nil
 }

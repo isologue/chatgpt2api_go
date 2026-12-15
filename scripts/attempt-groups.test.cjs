@@ -1,0 +1,17 @@
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const vm=require('node:vm');
+const source=fs.readFileSync('internal/core/console/app.js','utf8');
+const start=source.indexOf('function attemptGroupLabel('),end=source.indexOf('function bodySections(',start);
+assert.ok(start>=0&&end>start);
+const context=vm.createContext({});vm.runInContext(source.slice(start,end),context);
+assert.equal(context.attemptGroupLabel({group_id:'a',group_name:'调用时分组'}),'调用时分组');
+assert.equal(context.attemptGroupLabel({group_id:'ungrouped'}),'未分组');
+assert.equal(context.attemptGroupLabel({group_id:'deleted-group'}),'deleted-group');
+assert.equal(context.attemptGroupLabel({}),'历史未记录');
+const malicious='<img src=x onerror=alert(1)>';
+assert.equal(context.attemptGroupLabel({group_name:malicious}),malicious);
+assert.ok(source.includes('escapeHTML(attemptGroupLabel(a))'),'timeline must escape persisted group names');
+assert.ok(source.includes("' · 调用时分组：'+attemptGroupLabel(attempt)"),'attempt popup must show group using textContent');
+assert.ok(!source.includes('accountGroupState.items.find(g=>g.id===attempt.group_id)'),'historical labels must not look up current names');
+console.log('PASS: attempt group snapshot labels, legacy/default/deleted groups, escaping and popup consistency');

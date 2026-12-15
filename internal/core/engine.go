@@ -480,7 +480,7 @@ func (e *Engine) generate(ctx context.Context, r Request) (*Generation, []Attemp
 			} else if len(images) == 0 {
 				ae = RetryError("no_image_generated", "上游未生成图片")
 			}
-			at := Attempt{AccountID: a.ID, Email: a.Email, Started: start, DurationMS: time.Since(start).Milliseconds(), Stages: stages, TotalBudgetExemptReason: imageBudgetExemptReason(ctx)}
+			at := Attempt{AccountID: a.ID, Email: a.Email, GroupID: a.GroupID, GroupName: a.GroupName, Started: start, DurationMS: time.Since(start).Milliseconds(), Stages: stages, TotalBudgetExemptReason: imageBudgetExemptReason(ctx)}
 			if ae == nil && len(images) > 0 && images[0].Processing != nil {
 				at.ImageProcessing = []ImageProcessing{*images[0].Processing}
 			}

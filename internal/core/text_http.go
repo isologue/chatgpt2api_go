@@ -144,7 +144,7 @@ func (e *Engine) runTextOperation(ctx context.Context, req Request, selector Acc
 		if saveErr != nil {
 			e.Stats.PersistenceErrors.Add(1)
 		}
-		attempt := Attempt{AccountID: account.ID, Email: account.Email, Started: at, DurationMS: time.Since(at).Milliseconds(), Stages: stages}
+		attempt := Attempt{AccountID: account.ID, Email: account.Email, GroupID: account.GroupID, GroupName: account.GroupName, Started: at, DurationMS: time.Since(at).Milliseconds(), Stages: stages}
 		if ae != nil {
 			attempt.Code = ae.Code
 			attempt.HTTPStatus = ae.Status

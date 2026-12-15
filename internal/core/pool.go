@@ -10,6 +10,7 @@ import (
 
 // 仅维护可选号索引，数据库不参与每次选号。锁内不做 I/O、远程校验或日志。
 type entry struct {
+	groupRevision     int64
 	routingRevision   int64
 	textIndex         int
 	textDelayed, paid bool
@@ -68,6 +69,7 @@ type Pool struct {
 	mu                        sync.Mutex
 	ready, delayed            accountHeap
 	all                       map[string]*entry
+	groupNames                map[string]string
 	slots                     int
 	seq                       uint64
 	enabled, used, readySlots int
@@ -77,10 +79,14 @@ type Pool struct {
 }
 
 func NewPool(accounts []Account, slots int) *Pool {
-	p := &Pool{all: make(map[string]*entry), slots: slots}
+	p := &Pool{all: make(map[string]*entry), slots: slots, groupNames: map[string]string{defaultAccountGroup: "未分组"}}
 	p.delayed.cooling = true
 	p.textDelayed.delayed = true
 	for _, a := range accounts {
+		if a.GroupID != "" && a.GroupName != "" {
+			p.groupNames[a.GroupID] = a.GroupName
+		}
+		a.GroupName = "" // 名称集中保存在分组索引，避免每个账号持有重复名称。
 		e := &entry{a: a, index: -1, textIndex: -1, paid: paidAccount(a)}
 		p.all[a.ID] = e
 		p.ids = append(p.ids, a.ID)
@@ -178,7 +184,7 @@ func (p *Pool) AcquireWithSelector(exclude map[string]bool, selector AccountSele
 		e.a.LastUsedAt = time.Now()
 		p.setHot(e, true, e.a.LastUsedAt)
 		e.a.Revision = max(e.a.Revision+1, time.Now().UnixNano())
-		a := e.a
+		a := p.accountGroupSnapshot(e.a)
 		p.enqueue(e)
 		return a, true
 	}
@@ -355,7 +361,7 @@ func (p *Pool) UpdateCredentials(a Account) Account {
 		if a.Plan != "" {
 			e.a.Plan = normalizeAccountPlan(a.Plan)
 		}
-		if a.GroupID != "" {
+		if a.GroupID != "" && a.Revision >= e.groupRevision {
 			e.a.GroupID = a.GroupID
 		}
 		if a.IDToken != "" {
@@ -490,7 +496,7 @@ func (p *Pool) Get(id string) (Account, bool) {
 	if !ok || e.deleted {
 		return Account{}, false
 	}
-	return e.a, true
+	return p.accountGroupSnapshot(e.a), true
 }
 
 // 管理操作只在短临界区中调整索引；数据库 I/O 由调用方在锁外完成。
@@ -525,9 +531,13 @@ func (p *Pool) Add(accounts []Account) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, a := range accounts {
+		if a.GroupID != "" && a.GroupName != "" && p.groupNames[a.GroupID] == "" {
+			p.groupNames[a.GroupID] = a.GroupName
+		}
 		if _, exists := p.all[a.ID]; exists {
 			continue
 		}
+		a.GroupName = "" // 名称集中保存在分组索引，避免每个账号持有重复名称。
 		e := &entry{a: a, index: -1, textIndex: -1, paid: paidAccount(a)}
 		p.all[a.ID] = e
 		p.ids = append(p.ids, a.ID)

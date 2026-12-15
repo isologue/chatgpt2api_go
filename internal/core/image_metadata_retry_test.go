@@ -54,7 +54,9 @@ func TestImageMetadataRetriesOnlySameFileNotFound(t *testing.T) {
 				t.Fatalf("metadata retry/switch: err=%v metadata=%d starts=%d attempts=%+v", result.err, metadata.Load(), m.starts.Load(), attempts)
 			}
 			if tc.name == "ready-after-two" {
-				if attempts[0].Stages["图片地址就绪等待"] < 700 || attempts[0].Stages["图片地址解析"] <= 0 || attempts[0].Stages["图片地址解析"]+attempts[0].Stages["图片地址就绪等待"] > float64(attempts[0].DurationMS)+5 {
+				// 本地 mock 请求可能低于时钟分辨率，0ms 合法；验证字段存在而非强制正耗时。
+				parseMS, recorded := attempts[0].Stages["图片地址解析"]
+				if !recorded || attempts[0].Stages["图片地址就绪等待"] < 700 || parseMS < 0 || parseMS+attempts[0].Stages["图片地址就绪等待"] > float64(attempts[0].DurationMS)+5 {
 					t.Fatal("readiness wait absent from stages", attempts[0].Stages)
 				}
 				a, _ := e.Pool.Get(attempts[0].AccountID)

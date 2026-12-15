@@ -519,14 +519,18 @@ func (a *API) runAccountImport(s accountManager, f *accountImportFile, j *adminJ
 			ctx, cancel := context.WithTimeout(a.Engine.root, 15*time.Second)
 			a.Engine.accountOps.Lock()
 			stats := &importGroupStats{}
+			scope := accountImportScope{Stats: stats}
 			if f.scope != nil {
-				scope := *f.scope
+				scope = *f.scope
 				scope.Stats = stats
-				ctx = context.WithValue(ctx, importScopeKey{}, &scope)
 			}
+			ctx = context.WithValue(ctx, importScopeKey{}, &scope)
 			inserted, err := s.InsertManagedAccounts(ctx, batch)
 			if err == nil {
 				a.Engine.Pool.Add(inserted)
+				for _, change := range stats.Groups {
+					a.Engine.Pool.updateAccountGroups([]string{change.ID}, change.GroupID, change.GroupName)
+				}
 			}
 			a.Engine.accountOps.Unlock()
 			cancel()

@@ -237,7 +237,10 @@ func (s *streamState) consumeImageMessage(message map[string]any) {
 		s.ToolInvoked = true
 	}
 	if err := imageToolFailure(message); err != nil {
-		s.ToolError = err
+		// 工具异常比最终回复的泛化致歉更具体，保留前者的原始诊断。
+		if !(s.ToolError != nil && s.ToolError.Code == upstreamImageErrorCode && err.Code == upstreamImageErrorCode && role == "assistant") {
+			s.ToolError = err
+		}
 		// 分段错误先等待消息完成，避免只收到错误名就丢失后续的恢复时间。
 		s.toolErrorPending = str(message["status"]) == "in_progress"
 	}
@@ -352,7 +355,7 @@ func (s *session) stream(ctx context.Context, payload any, headers map[string]st
 			if json.Unmarshal([]byte(data), &value) == nil {
 				state.consume(value)
 				diagnostics.event(value, &state, len(data), "")
-				if state.ToolError != nil && state.ToolError.Code != "image_target_missing" && !state.toolErrorPending && !state.Blocked && len(state.Refs) == 0 {
+				if state.ToolError != nil && state.ToolError.Code != "image_target_missing" && state.ToolError.Code != upstreamImageErrorCode && !state.toolErrorPending && !state.Blocked && len(state.Refs) == 0 {
 					return true
 				}
 			} else {

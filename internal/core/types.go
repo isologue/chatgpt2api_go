@@ -193,6 +193,7 @@ type Account struct {
 	ClientID                string                     `json:"client_id,omitempty"`
 	Route                   string                     `json:"route,omitempty"` // web / codex
 	Plan                    string                     `json:"plan,omitempty"`  // free / plus / pro / team / ...
+	GroupName               string                     `json:"-"`               // 由数据库分组元数据填充，不接受导入文件中的同名字段直接覆盖。
 	GroupID                 string                     `json:"-"`               // PostgreSQL 独立列，仅用于内存选号
 	DeviceID                string                     `json:"device_id,omitempty"`
 	UserAgent               string                     `json:"user_agent,omitempty"`
@@ -249,6 +250,8 @@ type Generation struct {
 	Usage   *ImageUsage `json:"usage,omitempty"`
 }
 type Attempt struct {
+	GroupID                 string             `json:"group_id,omitempty"`
+	GroupName               string             `json:"group_name,omitempty"`
 	ImageProcessing         []ImageProcessing  `json:"image_processing,omitempty"`
 	HTTPStatus              int                `json:"http_status,omitempty"`
 	Error                   *APIError          `json:"error,omitempty"`

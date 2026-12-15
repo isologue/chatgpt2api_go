@@ -129,7 +129,7 @@ func (p *Pool) acquireTextWithSelector(exclude map[string]bool, paid bool, selec
 		p.used++
 		e.a.LastUsedAt = time.Now()
 		e.a.Revision = max(e.a.Revision+1, time.Now().UnixNano())
-		a := e.a
+		a := p.accountGroupSnapshot(e.a)
 		p.enqueue(e)
 		return a, true
 	}

@@ -90,12 +90,17 @@ func TestPostgresAccountGroupsAndPushKeys(t *testing.T) {
 		t.Fatal("missing ownership conflict", pushed)
 	}
 	mustJSON(push(kb.Key, `{"id":"group-alias","email":"fixture+alias@icloud.com","access_token":"group-at-alias"}`), 200, nil)
-	if _, err := s.InsertManagedAccounts(ctx, []Account{{ID: "unassigned", Email: "free@icloud.com", AccessToken: "group-at-free", Enabled: true}}); err != nil {
+	added, err := s.InsertManagedAccounts(ctx, []Account{{ID: "unassigned", Email: "free@icloud.com", AccessToken: "group-at-free", Enabled: true}})
+	if err != nil {
 		t.Fatal(err)
 	}
+	e.Pool.Add(added)
 	mustJSON(push(kb.Key, `{"id":"unassigned","email":"free@icloud.com","access_token":"group-at-free"}`), 200, nil)
 	if err := s.db.QueryRow(ctx, "SELECT group_id FROM core_accounts WHERE id='unassigned'").Scan(&actual); err != nil || actual != b.ID {
 		t.Fatal("unassigned not adopted", actual, err)
+	}
+	if adopted, ok := e.Pool.Get("unassigned"); !ok || adopted.GroupID != b.ID || adopted.GroupName != b.Name {
+		t.Fatal("pushed duplicate left stale runtime group", adopted)
 	}
 	// Cursor pagination and search/status filters stay inside the group; no access credentials leak in list rows.
 	var page struct {
