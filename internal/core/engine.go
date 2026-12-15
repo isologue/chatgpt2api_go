@@ -127,6 +127,7 @@ func (e *Engine) Submit(ctx context.Context, r Request) (Task, <-chan completed,
 	return e.submitNew(ctx, r)
 }
 func (e *Engine) submitNew(ctx context.Context, r Request) (Task, <-chan completed, error) {
+	r.accountID, _ = ctx.Value(accountTestKey{}).(string)
 	r.requestKind = "image"
 	target, err := e.resolveModel(r.Model, "image")
 	if err != nil {
@@ -445,10 +446,14 @@ func (e *Engine) generate(ctx context.Context, r Request) (*Generation, []Attemp
 			if ctx.Err() != nil {
 				return nil, attempts, AsError(ctx.Err())
 			}
-			a, ok := e.Pool.AcquireWithSelector(excluded, AccountSelector{Routes: r.apiRoutes, GroupID: r.apiGroupID})
+			selector := AccountSelector{AccountID: r.accountID, Routes: r.apiRoutes, GroupID: r.apiGroupID}
+			a, ok := e.Pool.AcquireWithSelector(excluded, selector)
 			if !ok {
 				if last != nil {
 					return nil, attempts, last
+				}
+				if r.accountID != "" {
+					return nil, attempts, e.Pool.specificAcquireError(selector, true)
 				}
 				return nil, attempts, Err(503, "no_available_account", "暂无可用账号槽位")
 			}
@@ -524,7 +529,7 @@ func (e *Engine) generate(ctx context.Context, r Request) (*Generation, []Attemp
 				break
 			}
 			last = ae
-			if !ae.Retry || errors.Is(err, context.Canceled) || ctx.Err() != nil {
+			if r.accountID != "" || !ae.Retry || errors.Is(err, context.Canceled) || ctx.Err() != nil {
 				return nil, attempts, ae
 			}
 		}

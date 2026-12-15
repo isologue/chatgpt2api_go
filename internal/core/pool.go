@@ -133,11 +133,15 @@ func (p *Pool) promote() {
 }
 
 type AccountSelector struct {
-	Routes  []string
-	GroupID string
+	AccountID string // 仅供管理员指定账号测试；不能由公开请求 JSON 设置。
+	Routes    []string
+	GroupID   string
 }
 
 func (s AccountSelector) allows(a Account) bool {
+	if s.AccountID != "" && a.ID != s.AccountID {
+		return false
+	}
 	if s.GroupID != "" && a.GroupID != s.GroupID {
 		return false
 	}
@@ -162,6 +166,9 @@ func (p *Pool) Acquire(exclude map[string]bool) (Account, bool) {
 }
 
 func (p *Pool) AcquireWithSelector(exclude map[string]bool, selector AccountSelector) (Account, bool) {
+	if selector.AccountID != "" {
+		return p.acquireSpecific(exclude, selector, true, false)
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.promote()

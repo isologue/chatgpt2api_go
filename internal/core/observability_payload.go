@@ -22,6 +22,7 @@ var errPayloadExpired = errors.New("request already removed")
 
 type wireCaptureKey struct{}
 type wireCapture struct {
+	accountTest              bool
 	started                  time.Time
 	req                      *Request
 	rejected                 *APIError
@@ -68,6 +69,9 @@ func (w *wireWriter) captureError(e *APIError) {
 
 func (w *wireWriter) WriteHeader(code int) {
 	if w.status == 0 {
+		if w.capture.accountTest && w.capture.id != "" {
+			w.Header().Set("X-Request-ID", w.capture.id)
+		}
 		w.status = code
 		w.ResponseWriter.WriteHeader(code)
 	}
@@ -167,6 +171,7 @@ func (a *API) captureTask(w http.ResponseWriter, r *http.Request) {
 	a.captureWire(w, r, &wireCapture{kind: "result"}, a.task)
 }
 func (a *API) captureWire(w http.ResponseWriter, r *http.Request, c *wireCapture, next http.HandlerFunc) {
+	_, c.accountTest = r.Context().Value(accountTestKey{}).(string)
 	c.started = time.Now()
 	r = r.WithContext(context.WithValue(r.Context(), wireCaptureKey{}, c))
 	requestSaved := false

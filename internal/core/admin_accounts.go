@@ -66,6 +66,8 @@ type filteredAccountManager interface {
 }
 
 func (a *API) registerAccountManagement(m *http.ServeMux) {
+	m.HandleFunc("GET /admin/accounts/{id}/test", a.admin(a.accountTestOptions))
+	m.HandleFunc("POST /admin/accounts/{id}/test/{capability}", a.admin(a.testAccountCapability))
 	m.HandleFunc("POST /admin/accounts/import", a.admin(a.importAccounts))
 	m.HandleFunc("POST /admin/accounts/import/preview", a.admin(a.previewAccountImport))
 	a.registerAccountPush(m)

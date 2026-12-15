@@ -11,6 +11,7 @@ import (
 )
 
 type Request struct {
+	accountID                  string                     // 管理员测试指定账号，不序列化、不接受客户端赋值。
 	extraFields                map[string]json.RawMessage // 仅透传请求体参数，不作为账号、路由或鉴权配置。
 	requestKind                string                     // 仅由内部入口赋值，不能由调用方传入或改变幂等指纹。
 	UpstreamModel              string                     `json:"upstream_model,omitempty"`

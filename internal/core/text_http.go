@@ -68,6 +68,10 @@ func (e *Engine) runText(ctx context.Context, in textInput, identity managedAPIK
 
 // 文本与语音共享准入、账号槽位、总预算、切号及日志，避免音频绕过并发限制。
 func (e *Engine) runTextOperation(ctx context.Context, req Request, selector AccountSelector, generate func(context.Context, Account, map[string]float64, func(string) error) (textResult, error), emit func(string) error) (result textResult, apiErr *APIError) {
+	selector.AccountID, _ = ctx.Value(accountTestKey{}).(string)
+	if selector.AccountID != "" {
+		selector.Routes = []string{"web"}
+	}
 	e.admission.RLock()
 	if e.closing.Load() {
 		e.admission.RUnlock()
@@ -127,6 +131,9 @@ func (e *Engine) runTextOperation(ctx context.Context, req Request, selector Acc
 			if apiErr != nil {
 				return result, apiErr
 			}
+			if selector.AccountID != "" {
+				return result, e.Pool.specificAcquireError(selector, false)
+			}
 			return result, Err(503, "no_available_account", "暂无符合条件的可用账号槽位")
 		}
 		exclude[account.ID] = true
@@ -157,7 +164,7 @@ func (e *Engine) runTextOperation(ctx context.Context, req Request, selector Acc
 			return result, nil
 		}
 		apiErr = ae
-		if sent || !ae.Retry || ctx.Err() != nil {
+		if selector.AccountID != "" || sent || !ae.Retry || ctx.Err() != nil {
 			return result, ae
 		}
 	}

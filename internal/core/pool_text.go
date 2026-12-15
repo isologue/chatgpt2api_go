@@ -103,6 +103,9 @@ func (p *Pool) AcquireText(exclude map[string]bool, paid bool) (Account, bool) {
 }
 
 func (p *Pool) acquireTextWithSelector(exclude map[string]bool, paid bool, selector AccountSelector) (Account, bool) {
+	if selector.AccountID != "" {
+		return p.acquireSpecific(exclude, selector, false, paid)
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for p.textDelayed.Len() > 0 && !textAvailable(p.textDelayed.items[0].a).After(time.Now()) {

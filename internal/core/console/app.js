@@ -1,3 +1,5 @@
+import {installAccountTests} from './account-test.js';
+
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -16,6 +18,7 @@ let accountOAuthDraft=null;
 const accountGroupState={items:[],selected:'',loaded:false,total:0};
 const accountSelection={ids:new Set(),allMatching:false,query:null,total:0,version:0};
 let activeRequestDetail=null;
+const accountTests=installAccountTests({api,adminFetch,escapeHTML,getSession:()=>state.sessionVersion,isConnected:()=>state.connected,openLog:requestDetail});
 
 
 const storageState={version:0,busy:false,policies:{},jobs:{},timer:null};
@@ -24,7 +27,7 @@ let resultsVersion=0,resultsKey='',resultsAt=0,resultsBusy=false;
 
 async function adminFetch(path,options={}) {
  const version=state.sessionVersion;
- const response=await fetch(path,{...options,headers:{'Content-Type':'application/json',...options.headers},credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(options.timeout||15000)});
+ const response=await fetch(path,{...options,headers:{'Content-Type':'application/json',...options.headers},credentials:'same-origin',cache:'no-store',signal:options.signal||AbortSignal.timeout(options.timeout||15000)});
  if(version!==state.sessionVersion)throw new Error('登录状态已变化，请重试。');
  if(response.status===401&&state.connected&&!(path==='/admin/session'&&options.method==='POST'))expireSession('登录已失效，可能已在其他浏览器登录，请重新登录。');
  return response;
@@ -376,7 +379,7 @@ function editAccountRouting(a){
  showDetail(`<h2>修改账号线路与套餐</h2><p class="mono">${escapeHTML(a.email||a.id)}</p><label class="form-label" for="account-route-edit">线路</label><select class="group-input" id="account-route-edit"><option value="web" ${a.route==='web'?'selected':''}>Web</option><option value="codex" ${a.route==='codex'?'selected':''}>Codex</option></select><label class="form-label" for="account-plan-edit">套餐</label><select class="group-input" id="account-plan-edit">${['free','plus','pro','team','enterprise'].map(v=>`<option value="${v}" ${a.plan===v?'selected':''}>${v}</option>`).join('')}</select><p class="small muted">这里只修改调度标签，不会改变账号真实权限、Token 签发来源或上游订阅。</p><div class="form-error" id="account-routing-error"></div><button class="button primary" id="account-routing-save">保存</button>`,'ACCOUNT ROUTING');
  $('#account-routing-save').onclick=async event=>{event.target.disabled=true;try{await api('/admin/accounts/'+encodeURIComponent(a.id),{method:'PATCH',body:JSON.stringify({route:$('#account-route-edit').value,plan:$('#account-plan-edit').value})});$('#detail-dialog').close();await loadList('accounts',true);toast('账号线路与套餐已更新。');}catch(error){setText('account-routing-error',error.message);event.target.disabled=false;}};
 }
-function accountDetail(i){const a=state.lists.accounts.items[i];if(!a)return;showDetail(`<h2>账号详情</h2><p>${escapeHTML(a.email||a.id)}</p><div class="detail-grid">${[['状态',a.availability_status==='rate_limited'?'限流中':a.availability_status==='cooling'?'冷却中':a.enabled?'可用':'已停用'],['状态原因',a.availability_reason||'无'],['预计恢复',accountRecoveryText(a)],['热池状态',a.hot?'热池':'冷池'],['图片额度',a.quota==null?'未知':count(a.quota)],['额度恢复时间',date(a.quota_reset_at)],['账号评分',a.score],['账号线路',a.route==='codex'?'Codex':a.route==='web'?'Web':'未知'],['账号套餐',a.plan||'未知'],['Token 尾号',`··· ${a.token_tail}`],['Refresh Token 状态',({'valid':'RT 可用','invalid':'RT 失效','pending':'待确认','unverified':'未验证','missing':'未配置'}[a.refresh_token_status]||'未验证')],['最近 RT 续期成功',date(a.last_token_refresh_at)],['最近 RT 续期错误',a.last_token_refresh_error||'无'],['导入时间',a.imported_at?importDate(a.imported_at):'未记录'],['最近校验成功',date(a.verified_at)],['最近账号信息刷新',date(a.last_refresh_at)],['最近刷新错误',a.last_refresh_error||'无'],['刷新退避至',date(a.next_refresh_at)],['最近生图成功',date(a.success_at)],['冷却至',date(a.available_at)],['限流至',a.recovery_precision==='date'?accountRecoveryText(a):date(a.rate_limited_until)],['限流来源',a.rate_limit_source||'无'],['限流原因',a.rate_limit_reason||'无'],['账号 ID',a.id]].map(([label,value])=>`<div class="detail-item"><span>${label}</span><strong>${escapeHTML(value)}</strong></div>`).join('')}</div><p>使用「完整导出」下载全部凭据、扩展元数据和归并记录。</p><div class="account-actions"><button class="button" data-manage="edit-routing" data-id="${escapeHTML(a.id)}">修改线路/套餐</button><button class="button" data-manage="verify" data-id="${escapeHTML(a.id)}">刷新额度</button><button class="button" data-manage="refresh_at" data-id="${escapeHTML(a.id)}">刷新 AT</button><button class="button" data-manage="toggle" data-id="${escapeHTML(a.id)}" data-enabled="${a.enabled?'false':'true'}">${a.enabled?'停用账号':'启用账号'}</button><button class="button danger-button" data-manage="delete" data-id="${escapeHTML(a.id)}">删除账号</button></div>`,'ACCOUNT DETAILS');}
+function accountDetail(i){const a=state.lists.accounts.items[i];if(!a)return;showDetail(`<h2>账号详情</h2><div class="account-detail-heading"><p>${escapeHTML(a.email||a.id)}</p><button class="button primary" data-account-test="${escapeHTML(a.id)}">能力测试</button></div><div class="detail-grid">${[['状态',a.availability_status==='rate_limited'?'限流中':a.availability_status==='cooling'?'冷却中':a.enabled?'可用':'已停用'],['状态原因',a.availability_reason||'无'],['预计恢复',accountRecoveryText(a)],['热池状态',a.hot?'热池':'冷池'],['图片额度',a.quota==null?'未知':count(a.quota)],['额度恢复时间',date(a.quota_reset_at)],['账号评分',a.score],['账号线路',a.route==='codex'?'Codex':a.route==='web'?'Web':'未知'],['账号套餐',a.plan||'未知'],['Token 尾号',`··· ${a.token_tail}`],['Refresh Token 状态',({'valid':'RT 可用','invalid':'RT 失效','pending':'待确认','unverified':'未验证','missing':'未配置'}[a.refresh_token_status]||'未验证')],['最近 RT 续期成功',date(a.last_token_refresh_at)],['最近 RT 续期错误',a.last_token_refresh_error||'无'],['导入时间',a.imported_at?importDate(a.imported_at):'未记录'],['最近校验成功',date(a.verified_at)],['最近账号信息刷新',date(a.last_refresh_at)],['最近刷新错误',a.last_refresh_error||'无'],['刷新退避至',date(a.next_refresh_at)],['最近生图成功',date(a.success_at)],['冷却至',date(a.available_at)],['限流至',a.recovery_precision==='date'?accountRecoveryText(a):date(a.rate_limited_until)],['限流来源',a.rate_limit_source||'无'],['限流原因',a.rate_limit_reason||'无'],['账号 ID',a.id]].map(([label,value])=>`<div class="detail-item"><span>${label}</span><strong>${escapeHTML(value)}</strong></div>`).join('')}</div><p>使用「完整导出」下载全部凭据、扩展元数据和归并记录。</p><div class="account-actions"><button class="button" data-manage="edit-routing" data-id="${escapeHTML(a.id)}">修改线路/套餐</button><button class="button" data-manage="verify" data-id="${escapeHTML(a.id)}">刷新额度</button><button class="button" data-manage="refresh_at" data-id="${escapeHTML(a.id)}">刷新 AT</button><button class="button" data-manage="toggle" data-id="${escapeHTML(a.id)}" data-enabled="${a.enabled?'false':'true'}">${a.enabled?'停用账号':'启用账号'}</button><button class="button danger-button" data-manage="delete" data-id="${escapeHTML(a.id)}">删除账号</button></div>`,'ACCOUNT DETAILS');}
 async function requestDetail(id){
   showDetail('<h2>日志详情</h2><p>正在读取切号过程…</p>','REQUEST DETAILS');
   try {
@@ -398,6 +401,7 @@ document.addEventListener('click',event=>{
   const close=event.target.closest('[data-close]');if(close)$(`#${close.dataset.close}`).close();
   const rawButton=event.target.closest('[data-attempt-response]');if(rawButton)showAttemptResponse(Number(rawButton.dataset.attemptResponse));
   const account=event.target.closest('[data-account]');if(account)accountDetail(Number(account.dataset.account));
+  const accountTest=event.target.closest('[data-account-test]');if(accountTest)accountTests.open(accountTest.dataset.accountTest);
   const request=event.target.closest('[data-request]');if(request)requestDetail(request.dataset.request);
   const related=event.target.closest('[data-related]');if(related){const setting=state.settings.find(s=>s.key===related.dataset.related);if(setting){selectGroup(setting.group);const row=$(`#row-${setting.key}`);row.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'center'});$(`[data-setting="${setting.key}"]`).focus({preventScroll:true});}}
 });
@@ -920,6 +924,7 @@ $('#images-gallery').addEventListener('click',event=>{const button=event.target.
 
 
 function expireSession(message='已退出登录。'){
+ accountTests.reset();
  accountOAuthDraft=null;
  historyData=null;historyVersion++;webdavVersion++;webdavDirty=false;accessVersion++;state.sessionVersion++;state.connected=false;state.demo=false;state.metrics=null;state.samples=[];state.settings=[];state.limits=[];state.draft={};state.saved='';
  document.body.classList.add('auth-required');
