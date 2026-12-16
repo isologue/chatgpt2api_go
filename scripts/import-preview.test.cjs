@@ -27,7 +27,7 @@ function fixture(responder) {
         nodes.delete(match[1]);node(match[1]);
       }
       node('detail-dialog').open=true;
-      if(html.includes('id="password-mode"')){node('password-mode').value='single';node('password-route').value='codex';node('password-group').value='ungrouped';node('password-concurrency').value='5';node('password-timeout').value='180';}
+      if(html.includes('id="password-mode"')){node('password-mode').value='single';node('password-route').value='codex';node('password-group').value='ungrouped';node('password-concurrency').value=html.match(/id="password-concurrency"[^>]*value="([^"]+)"/)[1];node('password-timeout').value='180';}
       else{node('import-route').value='auto';node('import-group').value='ungrouped';}
     },
     showJob(job){jobs.push(job);},
@@ -67,7 +67,11 @@ const summary=(route='codex',total=2,invalid=0)=>({total,valid:total-invalid,inv
   mixed.node('import-data').value='mixed';mixed.node('import-data').oninput();await mixed.flush();
   assert.equal(mixed.node('import-route').value,'auto');
 
-  const p=fixture(async url=>url.endsWith('/preview')?summary('web',2):{id:'password-fixture'});await p.context.showPasswordLogin();
+  const p=fixture(async url=>url.endsWith('/preview')?summary('web',2):{id:'password-fixture'});
+  p.context.state.settings=[{key:'CORE_VERIFY_CONCURRENCY',value:50}];
+  await p.context.showPasswordLogin();
+  assert.equal(p.node('password-concurrency').value,'3','login defaults must not inherit verification concurrency');
+  p.node('password-concurrency').value='5';
   p.node('password-mode').value='batch';p.node('password-mode').onchange();
   const txt=new Blob(['first@example.invalid----password\nsecond@example.invalid----password']);txt.name='accounts.txt';
   p.node('password-file').files=[txt];p.node('password-file').onchange();p.node('password-route').value='web';p.node('password-route').onchange();await p.flush();
@@ -77,6 +81,7 @@ const summary=(route='codex',total=2,invalid=0)=>({total,valid:total-invalid,inv
   await p.node('password-login-form').onsubmit({preventDefault(){}});
   const login=p.calls.find(c=>c.url==='/admin/accounts/password-login');
   assert.equal(JSON.parse(login.body).accounts_text,await txt.text());assert.equal(JSON.parse(login.body).route,'web');
+  assert.equal(JSON.parse(login.body).concurrency,5,'explicit login concurrency must be preserved');
 
   const bad=fixture(async()=>summary('web',2,1));await bad.context.showPasswordLogin();
   bad.node('password-email').value='user@example.invalid';bad.node('password-value').value='password';bad.node('password-value').oninput();await bad.flush();

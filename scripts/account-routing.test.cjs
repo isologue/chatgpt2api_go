@@ -12,7 +12,7 @@ function harness(selection, result) {
  return {context,node,calls,jobs,get reset(){return reset;},get html(){return html;}};
 }
 (async()=>{
- const selection={all_matching:true,q:'fixture',status:'enabled',group_id:'group-fixture',route:'codex',plan:'free',imported_from:'2026-12-01',imported_to:'2026-12-08'};
+ const selection={all_matching:true,q:'fixture',status:'enabled',group_id:'group-fixture',route:'codex',plan:'free',credentials_complete:'false',imported_from:'2026-12-01',imported_to:'2026-12-08'};
  const h=harness(selection);h.context.showBulkAccountRouting();
  assert.equal(h.node('bulk-routing-submit').disabled,true);
  h.node('bulk-account-route').value='web';h.node('bulk-account-route').onchange();

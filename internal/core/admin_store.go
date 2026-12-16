@@ -179,7 +179,7 @@ func accountIDsMatchingQuery(ctx context.Context, after string, limit any, searc
 	route, plan := selectedAccountRouting(ctx)
 	routeArg, planArg := len(args)+1, len(args)+2
 	args = append(args, route, plan)
-	return fmt.Sprintf(`SELECT id FROM core_accounts WHERE id>$1 AND ($2='' OR COALESCE(data->>'email','') ILIKE $2 OR id ILIKE $2)`+availabilitySQL("3")+accountGroupSQL(selectionGroup(ctx), "5")+importClause+` AND ($%d='' OR COALESCE(NULLIF(data->>'route',''),'web')=$%d) AND ($%d='' OR COALESCE(data->>'plan','')=$%d) ORDER BY id LIMIT $4`, routeArg, routeArg, planArg, planArg), args
+	return fmt.Sprintf(`SELECT id FROM core_accounts WHERE id>$1 AND ($2='' OR COALESCE(data->>'email','') ILIKE $2 OR id ILIKE $2)`+availabilitySQL("3")+accountGroupSQL(selectionGroup(ctx), "5")+importClause+accountCredentialsSQL(selectedAccountCredentials(ctx))+` AND ($%d='' OR COALESCE(NULLIF(data->>'route',''),'web')=$%d) AND ($%d='' OR COALESCE(data->>'plan','')=$%d) ORDER BY id LIMIT $4`, routeArg, routeArg, planArg, planArg), args
 }
 func (s *Postgres) AccountIDsMatching(ctx context.Context, after string, limit int, search, status string) ([]string, error) {
 	query, args := accountIDsMatchingQuery(ctx, after, limit, search, status)
@@ -212,7 +212,7 @@ func (s *Postgres) AccountCountMatching(ctx context.Context, search, status stri
 	routeArg, planArg := len(args)+1, len(args)+2
 	args = append(args, route, plan)
 	var count int
-	err := s.db.QueryRow(ctx, fmt.Sprintf(`SELECT count(*) FROM core_accounts WHERE ($1='' OR COALESCE(data->>'email','') ILIKE $1 OR id ILIKE $1)`+availabilitySQL("2")+accountGroupSQL(selectionGroup(ctx), "3")+importClause+` AND ($%d='' OR COALESCE(NULLIF(data->>'route',''),'web')=$%d) AND ($%d='' OR COALESCE(data->>'plan','')=$%d)`, routeArg, routeArg, planArg, planArg), args...).Scan(&count)
+	err := s.db.QueryRow(ctx, fmt.Sprintf(`SELECT count(*) FROM core_accounts WHERE ($1='' OR COALESCE(data->>'email','') ILIKE $1 OR id ILIKE $1)`+availabilitySQL("2")+accountGroupSQL(selectionGroup(ctx), "3")+importClause+accountCredentialsSQL(selectedAccountCredentials(ctx))+` AND ($%d='' OR COALESCE(NULLIF(data->>'route',''),'web')=$%d) AND ($%d='' OR COALESCE(data->>'plan','')=$%d)`, routeArg, routeArg, planArg, planArg), args...).Scan(&count)
 	return count, err
 }
 func (s *Postgres) DeleteManagedAccounts(ctx context.Context, ids []string) ([]string, error) {
@@ -332,7 +332,7 @@ func (s *Postgres) ExportAccounts(ctx context.Context, w io.Writer) error {
 	q := exportSelection(ctx)
 	args := []any{q.Search, q.Status, q.GroupID, q.Route, q.Plan}
 	importClause := accountImportSQL(accountImportRange{q.ImportedFrom, q.ImportedTo}, &args)
-	rows, err := s.db.Query(ctx, `SELECT data || jsonb_build_object('imported_at',imported_at,'enabled',COALESCE(managed_enabled,(data->>'enabled')::boolean,false),'group_id',group_id,'group_name',(SELECT name FROM core_account_groups WHERE id=group_id),'group_description',(SELECT description FROM core_account_groups WHERE id=group_id)) FROM core_accounts WHERE ($1='' OR COALESCE(data->>'email','') ILIKE '%'||$1||'%' OR id ILIKE '%'||$1||'%')`+availabilitySQL("2")+accountGroupSQL(q.GroupID, "3")+importClause+` AND ($4='' OR COALESCE(NULLIF(data->>'route',''),'web')=$4) AND ($5='' OR COALESCE(data->>'plan','')=$5) ORDER BY id`, args...)
+	rows, err := s.db.Query(ctx, `SELECT data || jsonb_build_object('imported_at',imported_at,'enabled',COALESCE(managed_enabled,(data->>'enabled')::boolean,false),'group_id',group_id,'group_name',(SELECT name FROM core_account_groups WHERE id=group_id),'group_description',(SELECT description FROM core_account_groups WHERE id=group_id)) FROM core_accounts WHERE ($1='' OR COALESCE(data->>'email','') ILIKE '%'||$1||'%' OR id ILIKE '%'||$1||'%')`+availabilitySQL("2")+accountGroupSQL(q.GroupID, "3")+importClause+accountCredentialsSQL(q.CredentialsComplete)+` AND ($4='' OR COALESCE(NULLIF(data->>'route',''),'web')=$4) AND ($5='' OR COALESCE(data->>'plan','')=$5) ORDER BY id`, args...)
 	if err != nil {
 		return err
 	}

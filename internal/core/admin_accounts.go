@@ -216,6 +216,7 @@ func (a *API) deleteAccounts(w http.ResponseWriter, r *http.Request) {
 		IDs         []string `json:"ids"`
 		AllMatching bool     `json:"all_matching"`
 		accountImportDates
+		accountCredentialFilter
 		Search  string `json:"q"`
 		Status  string `json:"status"`
 		GroupID string `json:"group_id"`
@@ -223,6 +224,10 @@ func (a *API) deleteAccounts(w http.ResponseWriter, r *http.Request) {
 		Plan    string `json:"plan"`
 	}
 	if !decodeAdmin(w, r, &input, 4<<20) {
+		return
+	}
+	if err := input.accountCredentialFilter.validate(); err != nil {
+		sendError(w, AsError(err))
 		return
 	}
 	imported, importErr := parseAccountImportRange(input.ImportedFrom, input.ImportedTo)
@@ -266,7 +271,7 @@ func (a *API) deleteAccounts(w http.ResponseWriter, r *http.Request) {
 	j.Total = len(ids)
 	if input.AllMatching {
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-		selection := withAccountRouting(withAccountImportRange(withSelectionGroup(ctx, input.GroupID), imported), input.Route, input.Plan)
+		selection := withAccountCredentials(withAccountRouting(withAccountImportRange(withSelectionGroup(ctx, input.GroupID), imported), input.Route, input.Plan), input.CredentialsComplete)
 		total, err := store.AccountCountMatching(selection, input.Search, input.Status)
 		cancel()
 		if err != nil {
@@ -328,7 +333,7 @@ func (a *API) deleteAccounts(w http.ResponseWriter, r *http.Request) {
 		} else {
 			for {
 				ctx, cancel := context.WithTimeout(a.Engine.root, 5*time.Second)
-				selection := withAccountRouting(withAccountImportRange(withSelectionGroup(ctx, input.GroupID), imported), input.Route, input.Plan)
+				selection := withAccountCredentials(withAccountRouting(withAccountImportRange(withSelectionGroup(ctx, input.GroupID), imported), input.Route, input.Plan), input.CredentialsComplete)
 				page, err := store.AccountIDsMatching(selection, cursor, 100, input.Search, input.Status)
 				cancel()
 				if err != nil {
@@ -601,6 +606,7 @@ func (a *API) verifyAccounts(w http.ResponseWriter, r *http.Request) {
 		All         bool     `json:"all"`
 		AllMatching bool     `json:"all_matching"`
 		accountImportDates
+		accountCredentialFilter
 		Search  string `json:"q"`
 		Status  string `json:"status"`
 		GroupID string `json:"group_id"`
@@ -608,6 +614,10 @@ func (a *API) verifyAccounts(w http.ResponseWriter, r *http.Request) {
 		Plan    string `json:"plan"`
 	}
 	if !decodeAdmin(w, r, &input, 4<<20) {
+		return
+	}
+	if err := input.accountCredentialFilter.validate(); err != nil {
+		sendError(w, AsError(err))
 		return
 	}
 	imported, importErr := parseAccountImportRange(input.ImportedFrom, input.ImportedTo)
@@ -621,7 +631,7 @@ func (a *API) verifyAccounts(w http.ResponseWriter, r *http.Request) {
 	}
 	input.Route = normalizeAccountRoute(input.Route)
 	input.Plan = normalizeAccountPlan(input.Plan)
-	if input.All && (input.GroupID != "" || imported.From != nil || imported.To != nil) {
+	if input.All && (input.GroupID != "" || imported.From != nil || imported.To != nil || input.CredentialsComplete != "") {
 		input.All = false
 		input.AllMatching = true
 	}
@@ -681,7 +691,7 @@ func (a *API) verifyAccounts(w http.ResponseWriter, r *http.Request) {
 		if input.All {
 			total, err = s.AccountCount(ctx)
 		} else {
-			selection := withAccountRouting(withAccountImportRange(withSelectionGroup(ctx, input.GroupID), imported), input.Route, input.Plan)
+			selection := withAccountCredentials(withAccountRouting(withAccountImportRange(withSelectionGroup(ctx, input.GroupID), imported), input.Route, input.Plan), input.CredentialsComplete)
 			total, err = store.AccountCountMatching(selection, input.Search, input.Status)
 		}
 		cancel()
@@ -766,7 +776,7 @@ func (a *API) verifyAccounts(w http.ResponseWriter, r *http.Request) {
 				if input.All {
 					page, err = s.AccountIDs(ctx, cursor, 100)
 				} else {
-					selection := withAccountRouting(withAccountImportRange(withSelectionGroup(ctx, input.GroupID), imported), input.Route, input.Plan)
+					selection := withAccountCredentials(withAccountRouting(withAccountImportRange(withSelectionGroup(ctx, input.GroupID), imported), input.Route, input.Plan), input.CredentialsComplete)
 					page, err = store.AccountIDsMatching(selection, cursor, 100, input.Search, input.Status)
 				}
 				cancel()

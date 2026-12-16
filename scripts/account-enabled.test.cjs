@@ -12,7 +12,7 @@ function harness(selection, result) {
  return {context,node,calls,jobs,get reset(){return reset;},get html(){return html;}};
 }
 (async()=>{
- const selection={all_matching:true,q:'batch',status:'enabled',group_id:'group',route:'codex',plan:'free',imported_from:'2026-12-01',imported_to:'2026-12-08'};
+ const selection={all_matching:true,q:'batch',status:'enabled',group_id:'group',route:'codex',plan:'free',credentials_complete:'true',imported_from:'2026-12-01',imported_to:'2026-12-08'};
  const h=harness(selection);h.context.showBulkAccountEnabled(false);
  assert.ok(h.html.includes('451'));assert.ok(h.html.includes('停用'));
  assert.equal(h.calls.length,0,'confirmation must precede mutation');

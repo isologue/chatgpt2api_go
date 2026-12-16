@@ -56,6 +56,7 @@ func selectedAccountImportRange(ctx context.Context) accountImportRange {
 	return span
 }
 func withAccountQuery(ctx context.Context, q consoleQuery) context.Context {
+	ctx = withAccountCredentials(ctx, q.CredentialsComplete)
 	ctx = withAccountImportRange(withSelectionGroup(ctx, q.GroupID), accountImportRange{q.ImportedFrom, q.ImportedTo})
 	return context.WithValue(ctx, accountRoutingKey{}, [2]string{q.Route, q.Plan})
 }

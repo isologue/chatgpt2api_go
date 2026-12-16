@@ -167,6 +167,7 @@ type consoleQuery struct {
 	From, To                 *time.Time
 	ImportedFrom, ImportedTo *time.Time
 	Route, Plan              string
+	CredentialsComplete      string
 }
 type consoleReader interface {
 	ConsoleAccounts(context.Context, consoleQuery) (map[string]any, error)
@@ -176,6 +177,10 @@ type consoleReader interface {
 
 func readConsoleQuery(r *http.Request) (consoleQuery, error) {
 	q := consoleQuery{Limit: 20, Search: strings.TrimSpace(r.URL.Query().Get("q")), Status: r.URL.Query().Get("status"), Cursor: r.URL.Query().Get("cursor"), Sort: r.URL.Query().Get("sort"), Order: r.URL.Query().Get("order")}
+	q.CredentialsComplete = r.URL.Query().Get("credentials_complete")
+	if err := (accountCredentialFilter{q.CredentialsComplete}).validate(); err != nil {
+		return q, err
+	}
 	if q.Sort == "" {
 		q.Sort = "id"
 	}

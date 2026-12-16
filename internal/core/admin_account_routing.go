@@ -103,6 +103,7 @@ func (a *API) updateAccountsRouting(w http.ResponseWriter, r *http.Request) {
 		IDs         []string `json:"ids"`
 		AllMatching bool     `json:"all_matching"`
 		accountImportDates
+		accountCredentialFilter
 		Search      string  `json:"q"`
 		Status      string  `json:"status"`
 		GroupID     string  `json:"group_id"`
@@ -112,6 +113,10 @@ func (a *API) updateAccountsRouting(w http.ResponseWriter, r *http.Request) {
 		TargetPlan  *string `json:"target_plan"`
 	}
 	if !decodeAdmin(w, r, &in, 4<<20) {
+		return
+	}
+	if err := in.accountCredentialFilter.validate(); err != nil {
+		sendError(w, AsError(err))
 		return
 	}
 	if !validGroupSelection(in.IDs, in.AllMatching, in.Search, in.Status, in.GroupID) || !validAccountRouting(in.Route, in.Plan) {
@@ -159,7 +164,7 @@ func (a *API) updateAccountsRouting(w http.ResponseWriter, r *http.Request) {
 	if in.AllMatching {
 		job.Message = "正在确定全部筛选结果的账号范围"
 	}
-	q := consoleQuery{Search: in.Search, Status: in.Status, GroupID: in.GroupID, Route: normalizeAccountRoute(in.Route), Plan: normalizeAccountPlan(in.Plan), ImportedFrom: imported.From, ImportedTo: imported.To}
+	q := consoleQuery{CredentialsComplete: in.CredentialsComplete, Search: in.Search, Status: in.Status, GroupID: in.GroupID, Route: normalizeAccountRoute(in.Route), Plan: normalizeAccountPlan(in.Plan), ImportedFrom: imported.From, ImportedTo: imported.To}
 	handed = a.startAdminJob(w, r, pg, job, func(j *adminJob) {
 		defer a.Engine.routingBusy.Store(false)
 		a.runAccountsRouting(pg, j, ids, in.AllMatching, q, in.TargetRoute, in.TargetPlan)

@@ -61,6 +61,15 @@ type passwordLoginRequest struct {
 	TimeoutSeconds int64                `json:"timeout_seconds"`
 }
 
+func (in *passwordLoginRequest) setDefaults() {
+	if in.Concurrency == 0 {
+		in.Concurrency = 3
+	}
+	if in.TimeoutSeconds == 0 {
+		in.TimeoutSeconds = 180
+	}
+}
+
 func (a *API) startPasswordLogin(w http.ResponseWriter, r *http.Request) {
 	pg, ok := a.loginStore(w)
 	if !ok {
@@ -75,12 +84,7 @@ func (a *API) startPasswordLogin(w http.ResponseWriter, r *http.Request) {
 		sendError(w, Err(400, "invalid_login_options", "并发和超时需要填写有效的正整数"))
 		return
 	}
-	if in.Concurrency == 0 {
-		in.Concurrency = max(1, a.Engine.CurrentConfig().VerifyConcurrency)
-	}
-	if in.TimeoutSeconds == 0 {
-		in.TimeoutSeconds = 180
-	}
+	in.setDefaults()
 	if err := checkLoginRuntime(); err != nil {
 		sendError(w, AsError(err))
 		return
