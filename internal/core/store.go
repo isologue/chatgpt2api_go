@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS core_settings(id int PRIMARY KEY CHECK(id=1),revision
 INSERT INTO core_settings(id) VALUES(1) ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS core_admin_jobs(id text PRIMARY KEY,kind text NOT NULL,status text NOT NULL,data jsonb NOT NULL,created_at timestamptz NOT NULL DEFAULT now(),updated_at timestamptz NOT NULL DEFAULT now());
 CREATE INDEX IF NOT EXISTS core_admin_jobs_created ON core_admin_jobs(created_at DESC);
+CREATE INDEX IF NOT EXISTS core_admin_jobs_active_login ON core_admin_jobs(created_at DESC,id DESC) WHERE kind='password_login' AND status='running';
 CREATE TABLE IF NOT EXISTS core_tasks(id text PRIMARY KEY, created_at timestamptz NOT NULL, status text NOT NULL, request jsonb NOT NULL, result jsonb, error jsonb, updated_at timestamptz NOT NULL DEFAULT now());
 ALTER TABLE core_tasks ADD COLUMN IF NOT EXISTS api_key_id text NOT NULL DEFAULT '';
 ALTER TABLE core_tasks ADD COLUMN IF NOT EXISTS api_key_name text NOT NULL DEFAULT '';

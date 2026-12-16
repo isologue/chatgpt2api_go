@@ -161,15 +161,7 @@ func (n *Native) ensureCodexAccount(ctx context.Context, a Account) (Account, er
 	if current, ok := n.pool.Get(a.ID); ok {
 		a = current
 	}
-	if !tokenExpiring(a.AccessToken) {
-		return a, nil
-	}
-	if a.RefreshToken == "" {
-		err := RetryError("account_token_expired", "账号 AT 已过期且没有 RT")
-		err.Invalidate = true
-		return a, err
-	}
-	return n.refreshAccessToken(context.WithValue(ctx, refreshSourceContextKey{}, "codex"), a)
+	return n.ensureAccessToken(context.WithValue(ctx, refreshSourceContextKey{}, "codex"), a)
 }
 func (n *Native) checkAccount(ctx context.Context, a Account, force bool) (Account, error) {
 	gate, active := n.verify, &n.verifyActive
@@ -256,17 +248,10 @@ func (n *Native) checkAccountWithGate(ctx context.Context, a Account, force bool
 		}
 		n.accountInfoRefreshActive.Add(1)
 		defer n.accountInfoRefreshActive.Add(-1)
-		if tokenExpiring(a.AccessToken) {
-			if a.RefreshToken == "" {
-				e := RetryError("account_token_expired", "账号 AT 已过期且没有 RT")
-				e.Invalidate = true
-				return nil, e
-			}
-			var err error
-			a, err = n.refreshAccessToken(context.WithValue(ctx, refreshSourceContextKey{}, source), a)
-			if err != nil {
-				return nil, err
-			}
+		var tokenErr error
+		a, tokenErr = n.ensureAccessToken(context.WithValue(ctx, refreshSourceContextKey{}, source), a)
+		if tokenErr != nil {
+			return nil, tokenErr
 		}
 		s := n.session(a)
 		defer func() { s.close() }()
@@ -343,10 +328,11 @@ func (n *Native) refreshAccessToken(ctx context.Context, account Account) (Accou
 		if current, ok := n.pool.Get(account.ID); ok {
 			account = current
 		}
-		if account.RefreshToken == "" {
+		if strings.TrimSpace(account.RefreshToken) == "" {
 			n.accessTokenRefreshFailed.Add(1)
-			n.refreshRuns.tokenResult(source, RetryError("refresh_token_missing", "账号没有 RT，无法刷新 AT"))
-			return nil, RetryError("refresh_token_missing", "账号没有 RT，无法刷新 AT")
+			ae := Err(400, "refresh_token_missing", "账号没有 RT，无法刷新 AT；此结果不代表现有 AT 无效")
+			n.refreshRuns.tokenResult(source, ae)
+			return nil, ae
 		}
 		refreshed, err := n.refreshToken(refreshCtx, account)
 		if err != nil {
@@ -394,7 +380,7 @@ func (n *Native) accountMetadataJSON(ctx context.Context, a *Account, s **sessio
 	}
 	(*s).close()
 
-	refreshed, refreshErr := n.refreshAccessToken(ctx, *a)
+	refreshed, refreshErr := n.recoverRejectedAccessToken(ctx, *a, err)
 	if refreshErr != nil {
 		return nil, refreshErr
 	}
@@ -426,7 +412,7 @@ func (n *Native) Generate(ctx context.Context, a Account, r Request, stages map[
 		if AsError(err).Code != "account_token_invalid" || refreshAttempt >= 1 {
 			return nil, err
 		}
-		refreshed, refreshErr := n.refreshAccessToken(ctx, current)
+		refreshed, refreshErr := n.recoverRejectedAccessToken(ctx, current, err)
 		if refreshErr != nil {
 			return nil, refreshErr
 		}

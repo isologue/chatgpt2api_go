@@ -476,8 +476,11 @@ async function refreshJobs(){
   for(const id of statusKeys.slice(0,Math.max(0,statusKeys.length-100)))delete state.notificationStatuses[id];
   saveNotificationState();renderNotifications();
   if(state.jobs.some(j=>j.status!=='running'&&previousJobs.get(j.id)==='running')){if(state.page==='accounts'){resetAccountSelection();loadList('accounts',true);}refreshMetrics();}
-  const openJob=$('#detail-dialog').open&&state.jobs.find(j=>j.id===$('#detail-content').dataset.jobId);
-  if(openJob)showJob(openJob);
+  const openID=$('#detail-dialog').open&&$('#detail-content').dataset.jobId;
+  let openJob=openID&&state.jobs.find(j=>j.id===openID);
+  // 登录完成后可能立即退出最近 20 条，已打开的进度弹窗仍需更新到最终结果。
+  if(openID&&!openJob&&state.notificationStatuses[openID]==='running')openJob=await api('/admin/jobs/'+encodeURIComponent(openID));
+  if(openJob&&$('#detail-dialog').open&&$('#detail-content').dataset.jobId===openID)showJob(openJob);
   state.jobsTimer=setTimeout(refreshJobs,state.jobs.some(j=>j.status==='running')?2000:10000);
  }catch(error){
   renderNotifications(error.message);
@@ -490,19 +493,24 @@ function saveNotificationState(){
  try{localStorage.setItem(notificationStorageKey,JSON.stringify({read:[...state.notificationRead],statuses:state.notificationStatuses}));}catch{}
 }
 function markNotificationRead(id){state.notificationRead.add(id);saveNotificationState();renderNotifications();}
+function isPinnedLoginNotification(job){return job.kind==='password_login'&&job.status==='running';}
+function orderedNotifications(jobs){return [...(jobs||[])].sort((a,b)=>Number(isPinnedLoginNotification(b))-Number(isPinnedLoginNotification(a))||(Date.parse(b.created_at)||0)-(Date.parse(a.created_at)||0));}
 function renderNotifications(error=''){
- const jobs=state.jobs||[];
+ const jobs=orderedNotifications(state.jobs);
  const unread=jobs.filter(job=>job.status!=='running'&&!state.notificationRead.has(job.id)).length;
  $('#notification-dot').classList.toggle('hidden',unread===0);
  $('#notification-unread-count').textContent=unread?`${count(unread)} 条未读`:'暂无未读';
  $('#notifications-read-all').disabled=unread===0;
  const label=job=>job.kind==='enable'?'批量启用账号':job.kind==='disable'?'批量停用账号':job.kind==='routing'?'批量修改线路/套餐':job.kind==='password_login'?'账号密码登录':job.kind==='push'?'账号推送':job.kind==='import'?'账号导入':job.kind==='move_group'?'移动账号分组':job.kind==='delete_group'?'删除分组并移动账号':job.kind==='delete'?'批量删除账号':job.kind==='refresh_at'?'刷新 AT':'刷新额度';
- const status=job=>job.status==='running'?'进行中':job.status==='completed'?'已完成':'已中断';
+ const status=job=>job.status==='running'?(isPinnedLoginNotification(job)?'进行中 · 置顶':'进行中'):job.status==='completed'?'已完成':'已中断';
  const summary=job=>job.kind==='enable'||job.kind==='disable'?`已${job.kind==='enable'?'启用':'停用'} ${count(job.succeeded)} · 失败 ${count(job.failed)}`:job.kind==='routing'?`已修改 ${count(job.succeeded)} · 失败 ${count(job.failed)}`:job.kind==='password_login'?`登录入池成功 ${count(job.succeeded)} · 等待验证 ${count(job.waiting||0)} · 失败 ${count(job.failed)}`:job.kind==='verify'?`额度刷新成功 ${count(job.succeeded)} · 失败 ${count(job.failed)}`:job.kind==='refresh_at'?`AT 刷新成功 ${count(job.succeeded)} · 失败 ${count(job.failed)}`:job.kind==='move_group'||job.kind==='delete_group'?`已移动 ${count(job.succeeded)} · 失败 ${count(job.failed)}`:job.kind==='delete'?`已删除 ${count(job.succeeded)} · 失败 ${count(job.failed)}`:`新增 ${count(job.imported)} · 重复 ${count(job.duplicates)} · 归属冲突 ${count(job.group_conflicts||0)} · 失败 ${count(job.failed)}`;
  $('#notification-list').innerHTML=error?`<div class="notification-empty">通知暂时无法加载：${escapeHTML(error)}</div>`:jobs.map(job=>`<article class="notification-item ${job.status!=='running'&&!state.notificationRead.has(job.id)?'is-unread':''}"><div class="notification-copy"><strong>${label(job)} · ${status(job)}</strong><span>${count(job.processed)} / ${count(job.total)} 条 · ${summary(job)}</span><time>${escapeHTML(date(job.updated_at))}</time></div><button class="text-button" data-notification-job="${escapeHTML(job.id)}">查看 ${icon('chevron')}</button></article>`).join('')||'<div class="notification-empty">暂无任务通知</div>';
 }
 function markAllNotificationsRead(){for(const job of state.jobs||[])if(job.status!=='running')state.notificationRead.add(job.id);saveNotificationState();renderNotifications();}
 function showJob(j){
+ const existing=(state.jobs||[]).some(job=>job.id===j.id);
+ if(existing)state.jobs=state.jobs.map(job=>job.id===j.id?j:job);
+ else if(isPinnedLoginNotification(j))state.jobs=[j,...(state.jobs||[])];
  state.notificationStatuses[j.id]=j.status;state.notificationRead.add(j.id);saveNotificationState();renderNotifications();
  const fields=[['状态',j.status==='running'?'进行中':j.status==='completed'?'已完成':'已中断'],['已处理',`${j.processed} / ${j.total}`],...(j.kind==='enable'||j.kind==='disable'?[[j.kind==='enable'?'已启用':'已停用',j.succeeded]]:j.kind==='routing'?[['已修改',j.succeeded]]:j.kind==='password_login'?[['登录入池成功',j.succeeded],['等待额外验证',j.waiting||0]]:j.kind==='verify'?[['额度刷新成功',j.succeeded]]:j.kind==='refresh_at'?[['AT 刷新成功',j.succeeded]]:j.kind==='move_group'||j.kind==='delete_group'?[['已移动',j.succeeded]]:j.kind==='delete'?[['已删除',j.succeeded]]:[['新增',j.imported],['重复',j.duplicates]]),['归属冲突（保留原组）',j.group_conflicts||0],['失败',j.failed]];
  const title=j.kind==='enable'?'批量启用账号':j.kind==='disable'?'批量停用账号':j.kind==='routing'?'批量修改线路/套餐':j.kind==='password_login'?'账号密码登录':j.kind==='push'?'账号推送':j.kind==='import'?'账号导入':j.kind==='move_group'?'移动账号分组':j.kind==='delete_group'?'删除分组并移动账号':j.kind==='delete'?'批量删除账号':j.kind==='refresh_at'?'刷新 AT':'刷新额度';

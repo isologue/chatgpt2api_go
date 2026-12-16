@@ -269,10 +269,28 @@ func (s *Postgres) GetAdminJob(ctx context.Context, id string) (adminJob, error)
 	return j, err
 }
 func (s *Postgres) ListAdminJobs(ctx context.Context) ([]adminJob, error) {
-	return s.listAdminJobs(ctx, "SELECT data FROM core_admin_jobs ORDER BY created_at DESC,id DESC LIMIT 20")
+	return s.listAdminJobs(ctx, notificationJobsQuery(false))
 }
 func (s *Postgres) ListAccountJobs(ctx context.Context) ([]adminJob, error) {
-	return s.listAdminJobs(ctx, "SELECT data FROM core_admin_jobs WHERE kind IN ('import','push','verify','refresh_at','delete','move_group','delete_group','password_login','routing','enable','disable') ORDER BY created_at DESC,id DESC LIMIT 20")
+	return s.listAdminJobs(ctx, notificationJobsQuery(true))
+}
+
+func notificationJobsQuery(accountsOnly bool) string {
+	accountKinds := ""
+	if accountsOnly {
+		accountKinds = " AND kind IN ('import','push','verify','refresh_at','delete','move_group','delete_group','password_login','routing','enable','disable')"
+	}
+	// 两个分支各取最多 20 条，分别利用进行中登录的局部索引和普通时间索引；
+	// 只对最多 40 条候选排序，避免对整个通知历史按表达式排序。
+	return `SELECT data FROM (
+ (SELECT data,created_at,id,true AS pinned FROM core_admin_jobs
+  WHERE kind='password_login' AND status='running'
+  ORDER BY created_at DESC,id DESC LIMIT 20)
+ UNION ALL
+ (SELECT data,created_at,id,false AS pinned FROM core_admin_jobs
+  WHERE NOT(kind='password_login' AND status='running')` + accountKinds + `
+  ORDER BY created_at DESC,id DESC LIMIT 20)
+) notification_jobs ORDER BY pinned DESC,created_at DESC,id DESC LIMIT 20`
 }
 func (s *Postgres) latestCleanupJobs(ctx context.Context) ([]adminJob, error) {
 	return s.listAdminJobs(ctx, "SELECT DISTINCT ON (kind) data FROM core_admin_jobs WHERE kind IN ('cleanup_images','cleanup_logs') ORDER BY kind,created_at DESC,id DESC")
