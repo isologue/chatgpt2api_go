@@ -1,4 +1,5 @@
 import {installAccountTests} from './account-test.js';
+import {installAccountQuotaSummary} from './account-quota.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -19,6 +20,7 @@ const accountGroupState={items:[],selected:'',loaded:false,total:0};
 const accountSelection={ids:new Set(),allMatching:false,query:null,total:0,version:0};
 let activeRequestDetail=null;
 const accountTests=installAccountTests({api,adminFetch,escapeHTML,getSession:()=>state.sessionVersion,isConnected:()=>state.connected,openLog:requestDetail});
+const accountQuotaSummary=installAccountQuotaSummary({api,$,count,getSession:()=>state.sessionVersion,isConnected:()=>state.connected&&!state.demo,getFilters:()=>listParams('accounts')});
 
 
 const storageState={version:0,busy:false,policies:{},jobs:{},timer:null};
@@ -191,7 +193,7 @@ function renderSettings(){
   updateDraftStatus();
 }
 function envText(){return ['# Image Core 配置导出','# 将这些项合并到现有 .env；保留原有数据库地址和密钥。','# 服务端保存的同名设置优先于环境变量。','',...state.settings.flatMap(s=>[`# ${s.label}：${s.description}`,`${s.key}=${state.draft[s.key]}${s.unit==='秒'?'s':''}`,''])].join('\n');}
-function resetLists(){resetAccountSelection();storageState.version++;storageState.busy=false;storageState.policies={};storageState.jobs={};imageState.version++;imageState.cursors=[''];imageState.page=0;imageState.next='';for(const kind of ['images','logs'])delete $('#'+kind+'-retention-form').dataset.dirty;for(const list of Object.values(state.lists)){list.cursors=[''];list.page=0;list.next='';list.items=[];list.total=null;list.version++;}}
+function resetLists(){accountQuotaSummary.reset();resetAccountSelection();storageState.version++;storageState.busy=false;storageState.policies={};storageState.jobs={};imageState.version++;imageState.cursors=[''];imageState.page=0;imageState.next='';for(const kind of ['images','logs'])delete $('#'+kind+'-retention-form').dataset.dirty;for(const list of Object.values(state.lists)){list.cursors=[''];list.page=0;list.next='';list.items=[];list.total=null;list.version++;}}
 function demoAccount(i){return {id:`acc_${String(i+1).padStart(5,'0')}`,email:`studio.${['willow','atlas','olive','amber','nova','luna','cedar','moss'][i%8]}${i+1}@example.com`,score:Math.max(25,100-(i*7)%76),enabled:i%9!==8,token_tail:['Hk9mQ2','8vR3nP','d6BxW1','4zL7aE'][i%4],has_refresh_token:i%4!==0,has_password:i%3!==0,has_totp:i%3===1,refresh_token_status:i%4===0?'missing':i%4===1?'valid':i%4===2?'unverified':'invalid',verified_at:new Date(Date.now()-(i+1)*76000).toISOString(),success_at:new Date(Date.now()-(i+1)*121000).toISOString()};}
 function demoRequest(i){return {id:`task_${['a4f90c','b3e78d','c6a21f','d9b42e'][i%4]}${String(1042+i)}7b82`,created_at:new Date(Date.now()-(i+1)*117000).toISOString(),model:'gpt-image-2',is_async:i%3===1,response_format:i%5===3?'b64_json':'url',status:i%17===9?'failed':i%13===6?'safety_rejected':'succeeded',duration_ms:Math.round((25+17*Math.abs(Math.sin(i*1.9)))*1000),switch_count:i%7===4?1:0};}
 function listParams(kind){return {search:$(`#${kind}-search`).value.trim(),status:$(`#${kind}-status`).value,...(kind==='accounts'?{group_id:accountGroupState.selected,route:$('#accounts-route').value,plan:$('#accounts-plan').value,credentials_complete:$('#accounts-credentials-complete').value,imported_from:$('#accounts-imported-from').value,imported_to:$('#accounts-imported-to').value,...(state.accountSort.field?{sort:state.accountSort.field,order:state.accountSort.order}:{})}:{}),...(kind==='logs'?{request_kind:$('#logs-kind').value,api_key_id:$('#logs-key').value,async:$('#logs-async').value,response_format:$('#logs-format').value,from:$('#logs-from').value,to:$('#logs-to').value}:{})};}
@@ -205,6 +207,7 @@ async function loadList(kind,reset=false){
   try {
     if(kind==='accounts')await loadAccountGroups();
     const activeFilters=listParams(kind),{search,...filters}=activeFilters,params=new URLSearchParams({limit:'20',q:search,...filters,cursor:list.cursors[list.page]||''});
+    if(kind==='accounts')void accountQuotaSummary.load(activeFilters,{force:reset});
     const data=state.demo?demoList(kind):await api(`/admin/${kind==='accounts'?'accounts':'requests'}?${params}`);
     if(version!==list.version)return;list.items=data.items;list.next=data.next_cursor||'';if(kind==='logs'&&Number.isSafeInteger(data.total)&&data.total>=0)list.total=data.total;if(kind==='accounts')list.filters={...activeFilters};renderList(kind);
   } catch(error){if(version!==list.version)return;list.items=[];list.next='';list.total=null;renderEmpty(kind,error.message);}finally{if(version===list.version)updatePagination(kind);}
@@ -473,19 +476,19 @@ async function refreshJobs(){
   state.jobs=(data.items||[]).filter(j=>['import','push','verify','refresh_at','delete','move_group','delete_group','password_login','routing','enable','disable'].includes(j.kind));
   for(const job of state.jobs){
    const previous=state.notificationStatuses[job.id]??previousJobs.get(job.id);
-   if(job.status!=='running'&&(previous===undefined||previous==='running'))state.notificationRead.delete(job.id);
+   if(!isJobExecuting(job)&&(previous===undefined||previous!==job.status))state.notificationRead.delete(job.id);
    state.notificationStatuses[job.id]=job.status;
   }
   const statusKeys=Object.keys(state.notificationStatuses);
   for(const id of statusKeys.slice(0,Math.max(0,statusKeys.length-100)))delete state.notificationStatuses[id];
   saveNotificationState();renderNotifications();
-  if(state.jobs.some(j=>j.status!=='running'&&previousJobs.get(j.id)==='running')){if(state.page==='accounts'){resetAccountSelection();loadList('accounts',true);}refreshMetrics();}
+  if(state.jobs.some(j=>!isJobExecuting(j)&&['running','pausing','stopping'].includes(previousJobs.get(j.id)))){if(state.page==='accounts'){resetAccountSelection();loadList('accounts',true);}refreshMetrics();}
   const openID=$('#detail-dialog').open&&$('#detail-content').dataset.jobId;
   let openJob=openID&&state.jobs.find(j=>j.id===openID);
   // 登录完成后可能立即退出最近 20 条，已打开的进度弹窗仍需更新到最终结果。
-  if(openID&&!openJob&&state.notificationStatuses[openID]==='running')openJob=await api('/admin/jobs/'+encodeURIComponent(openID));
+  if(openID&&!openJob&&['running','pausing','paused','stopping'].includes(state.notificationStatuses[openID]))openJob=await api('/admin/jobs/'+encodeURIComponent(openID));
   if(openJob&&$('#detail-dialog').open&&$('#detail-content').dataset.jobId===openID)showJob(openJob);
-  state.jobsTimer=setTimeout(refreshJobs,state.jobs.some(j=>j.status==='running')?2000:10000);
+  state.jobsTimer=setTimeout(refreshJobs,state.jobs.some(isJobExecuting)?2000:10000);
  }catch(error){
   renderNotifications(error.message);
   if(!state.demo&&state.connected)state.jobsTimer=setTimeout(refreshJobs,10000);
@@ -497,28 +500,48 @@ function saveNotificationState(){
  try{localStorage.setItem(notificationStorageKey,JSON.stringify({read:[...state.notificationRead],statuses:state.notificationStatuses}));}catch{}
 }
 function markNotificationRead(id){state.notificationRead.add(id);saveNotificationState();renderNotifications();}
-function isPinnedLoginNotification(job){return job.kind==='password_login'&&job.status==='running';}
+function isPinnedLoginNotification(job){return job.kind==='password_login'&&['running','pausing','paused','stopping'].includes(job.status);}
+function isJobExecuting(job){return job.status==='running'||job.kind==='password_login'&&['pausing','stopping'].includes(job.status);}
+function jobStatusText(job){return ({running:'进行中',pausing:'暂停中',paused:'已暂停',stopping:'停止中',stopped:'已停止',completed:'已完成',failed:'已中断',interrupted:'已中断'})[job.status]||job.status;}
+function loginJobButtons(j){
+ if(j.kind!=='password_login'||!j.login_control)return '';
+ const button=(action,label,danger=false)=>`<button class="button ${danger?'danger-button':'primary'}" data-login-job-action="${action}" data-login-job-id="${escapeHTML(j.id)}">${label}</button>`;
+ return '<div class="account-actions">'+(j.status==='running'?button('pause','暂停任务'):j.status==='paused'?button('resume','继续执行'):'')+(['running','pausing','paused'].includes(j.status)?button('stop','停止任务',true):'')+'</div>';
+}
+async function submitLoginJobAction(id,action,button){
+ if(button.disabled||!state.connected||state.demo)return;
+ const session=state.sessionVersion;button.disabled=true;
+ try{const job=await api('/admin/jobs/'+encodeURIComponent(id)+'/'+action,{method:'POST',body:'{}'});if(state.sessionVersion!==session)return;showJob(job);await refreshJobs();}
+ catch(error){if(state.sessionVersion===session)toast(error.message);}
+ finally{if(button.isConnected)button.disabled=false;}
+}
+function confirmStopLoginJob(id){
+ const session=state.sessionVersion;
+ showDetail('<h2>停止账号密码登录任务？</h2><p>已完成的入池结果会保留，剩余账号不再处理。正在保存的凭据会先安全落库。</p><p>停止后无法继续此任务，需要重新创建任务。</p><div class="account-actions"><button class="button danger-button" id="login-job-confirm-stop">确认停止任务</button><button class="button" id="login-job-cancel-stop">返回任务</button></div>','STOP LOGIN TASK');
+ $('#login-job-confirm-stop').onclick=event=>{if(state.sessionVersion===session)submitLoginJobAction(id,'stop',event.target);};
+ $('#login-job-cancel-stop').onclick=async()=>{try{const job=await api('/admin/jobs/'+encodeURIComponent(id));if(state.sessionVersion===session)showJob(job);}catch(e){if(state.sessionVersion===session)toast(e.message);}};
+}
 function orderedNotifications(jobs){return [...(jobs||[])].sort((a,b)=>Number(isPinnedLoginNotification(b))-Number(isPinnedLoginNotification(a))||(Date.parse(b.created_at)||0)-(Date.parse(a.created_at)||0));}
 function renderNotifications(error=''){
  const jobs=orderedNotifications(state.jobs);
- const unread=jobs.filter(job=>job.status!=='running'&&!state.notificationRead.has(job.id)).length;
+ const unread=jobs.filter(job=>!isJobExecuting(job)&&!state.notificationRead.has(job.id)).length;
  $('#notification-dot').classList.toggle('hidden',unread===0);
  $('#notification-unread-count').textContent=unread?`${count(unread)} 条未读`:'暂无未读';
  $('#notifications-read-all').disabled=unread===0;
  const label=job=>job.kind==='enable'?'批量启用账号':job.kind==='disable'?'批量停用账号':job.kind==='routing'?'批量修改线路/套餐':job.kind==='password_login'?'账号密码登录':job.kind==='push'?'账号推送':job.kind==='import'?'账号导入':job.kind==='move_group'?'移动账号分组':job.kind==='delete_group'?'删除分组并移动账号':job.kind==='delete'?'批量删除账号':job.kind==='refresh_at'?'刷新 AT':'刷新额度';
- const status=job=>job.status==='running'?(isPinnedLoginNotification(job)?'进行中 · 置顶':'进行中'):job.status==='completed'?'已完成':'已中断';
+ const status=job=>jobStatusText(job)+(isPinnedLoginNotification(job)?' · 置顶':'');
  const summary=job=>job.kind==='enable'||job.kind==='disable'?`已${job.kind==='enable'?'启用':'停用'} ${count(job.succeeded)} · 失败 ${count(job.failed)}`:job.kind==='routing'?`已修改 ${count(job.succeeded)} · 失败 ${count(job.failed)}`:job.kind==='password_login'?`登录入池成功 ${count(job.succeeded)} · 等待验证 ${count(job.waiting||0)} · 失败 ${count(job.failed)}`:job.kind==='verify'?`额度刷新成功 ${count(job.succeeded)} · 失败 ${count(job.failed)}`:job.kind==='refresh_at'?`AT 刷新成功 ${count(job.succeeded)} · 失败 ${count(job.failed)}`:job.kind==='move_group'||job.kind==='delete_group'?`已移动 ${count(job.succeeded)} · 失败 ${count(job.failed)}`:job.kind==='delete'?`已删除 ${count(job.succeeded)} · 失败 ${count(job.failed)}`:`新增 ${count(job.imported)} · 重复 ${count(job.duplicates)} · 归属冲突 ${count(job.group_conflicts||0)} · 失败 ${count(job.failed)}`;
- $('#notification-list').innerHTML=error?`<div class="notification-empty">通知暂时无法加载：${escapeHTML(error)}</div>`:jobs.map(job=>`<article class="notification-item ${job.status!=='running'&&!state.notificationRead.has(job.id)?'is-unread':''}"><div class="notification-copy"><strong>${label(job)} · ${status(job)}</strong><span>${count(job.processed)} / ${count(job.total)} 条 · ${summary(job)}</span><time>${escapeHTML(date(job.updated_at))}</time></div><button class="text-button" data-notification-job="${escapeHTML(job.id)}">查看 ${icon('chevron')}</button></article>`).join('')||'<div class="notification-empty">暂无任务通知</div>';
+ $('#notification-list').innerHTML=error?`<div class="notification-empty">通知暂时无法加载：${escapeHTML(error)}</div>`:jobs.map(job=>`<article class="notification-item ${!isJobExecuting(job)&&!state.notificationRead.has(job.id)?'is-unread':''}"><div class="notification-copy"><strong>${label(job)} · ${status(job)}</strong><span>${count(job.processed)} / ${count(job.total)} 条 · ${summary(job)}</span><time>${escapeHTML(date(job.updated_at))}</time></div><button class="text-button" data-notification-job="${escapeHTML(job.id)}">查看 ${icon('chevron')}</button></article>`).join('')||'<div class="notification-empty">暂无任务通知</div>';
 }
-function markAllNotificationsRead(){for(const job of state.jobs||[])if(job.status!=='running')state.notificationRead.add(job.id);saveNotificationState();renderNotifications();}
+function markAllNotificationsRead(){for(const job of state.jobs||[])if(!isJobExecuting(job))state.notificationRead.add(job.id);saveNotificationState();renderNotifications();}
 function showJob(j){
  const existing=(state.jobs||[]).some(job=>job.id===j.id);
  if(existing)state.jobs=state.jobs.map(job=>job.id===j.id?j:job);
  else if(isPinnedLoginNotification(j))state.jobs=[j,...(state.jobs||[])];
  state.notificationStatuses[j.id]=j.status;state.notificationRead.add(j.id);saveNotificationState();renderNotifications();
- const fields=[['状态',j.status==='running'?'进行中':j.status==='completed'?'已完成':'已中断'],['已处理',`${j.processed} / ${j.total}`],...(j.kind==='enable'||j.kind==='disable'?[[j.kind==='enable'?'已启用':'已停用',j.succeeded]]:j.kind==='routing'?[['已修改',j.succeeded]]:j.kind==='password_login'?[['登录入池成功',j.succeeded],['等待额外验证',j.waiting||0]]:j.kind==='verify'?[['额度刷新成功',j.succeeded]]:j.kind==='refresh_at'?[['AT 刷新成功',j.succeeded]]:j.kind==='move_group'||j.kind==='delete_group'?[['已移动',j.succeeded]]:j.kind==='delete'?[['已删除',j.succeeded]]:[['新增',j.imported],['重复',j.duplicates]]),['归属冲突（保留原组）',j.group_conflicts||0],['失败',j.failed]];
+ const fields=[['状态',jobStatusText(j)],['已处理',`${j.processed} / ${j.total}`],...(j.kind==='enable'||j.kind==='disable'?[[j.kind==='enable'?'已启用':'已停用',j.succeeded]]:j.kind==='routing'?[['已修改',j.succeeded]]:j.kind==='password_login'?[['登录入池成功',j.succeeded],['等待额外验证',j.waiting||0],...(j.login_control?[["正在执行",j.active||0],["剩余未执行",j.pending||0],["已取消",j.cancelled||0],["暂停时间",date(j.paused_at)],["停止时间",date(j.stopped_at)]]:[])]:j.kind==='verify'?[['额度刷新成功',j.succeeded]]:j.kind==='refresh_at'?[['AT 刷新成功',j.succeeded]]:j.kind==='move_group'||j.kind==='delete_group'?[['已移动',j.succeeded]]:j.kind==='delete'?[['已删除',j.succeeded]]:[['新增',j.imported],['重复',j.duplicates]]),['归属冲突（保留原组）',j.group_conflicts||0],['失败',j.failed]];
  const title=j.kind==='enable'?'批量启用账号':j.kind==='disable'?'批量停用账号':j.kind==='routing'?'批量修改线路/套餐':j.kind==='password_login'?'账号密码登录':j.kind==='push'?'账号推送':j.kind==='import'?'账号导入':j.kind==='move_group'?'移动账号分组':j.kind==='delete_group'?'删除分组并移动账号':j.kind==='delete'?'批量删除账号':j.kind==='refresh_at'?'刷新 AT':'刷新额度';
- showDetail(`<h2>${title}进度</h2><p>关闭弹窗后任务继续运行，可从账号池页面查看进度。</p><div class="detail-grid">${fields.map(([label,value])=>`<div class="detail-item"><span>${label}</span><strong>${typeof value==='string'?escapeHTML(value):count(value)}</strong></div>`).join('')}</div>${j.message?`<p class="detail-error">${escapeHTML(j.message)}</p>`:''}<h3>处理明细</h3><p class="small muted">最多保留前 100 条失败或等待验证的原因。</p><div class="job-errors">${(j.errors||[]).map(e=>`<div class="job-error-item"><strong>${escapeHTML(e.email||e.account_id||'账号格式错误')}</strong><br>${escapeHTML(e.message)}</div>`).join('')||'<p>暂未记录失败。</p>'}</div><button class="button" data-job="${escapeHTML(j.id)}">刷新详情</button>${j.status==='running'?'':'<button class="button" id="job-refresh-list">刷新账号列表</button>'}${j.kind==='password_login'?'<button class="button" id="job-login-records">查看登录记录</button>':''}`,'BACKGROUND TASK');
+ showDetail(`<h2>${title}进度</h2><p>关闭弹窗后任务继续运行，可从账号池页面查看进度。</p><div class="detail-grid">${fields.map(([label,value])=>`<div class="detail-item"><span>${label}</span><strong>${typeof value==='string'?escapeHTML(value):count(value)}</strong></div>`).join('')}</div>${j.message?`<p class="detail-error">${escapeHTML(j.message)}</p>`:''}${loginJobButtons(j)}<h3>处理明细</h3><p class="small muted">最多保留前 100 条失败或等待验证的原因。</p><div class="job-errors">${(j.errors||[]).map(e=>`<div class="job-error-item"><strong>${escapeHTML(e.email||e.account_id||'账号格式错误')}</strong><br>${escapeHTML(e.message)}</div>`).join('')||'<p>暂未记录失败。</p>'}</div><button class="button" data-job="${escapeHTML(j.id)}">刷新详情</button>${isJobExecuting(j)?'':'<button class="button" id="job-refresh-list">刷新账号列表</button>'}${j.kind==='password_login'?'<button class="button" id="job-login-records">查看登录记录</button>':''}`,'BACKGROUND TASK');
  $('#detail-content').dataset.jobId=j.id;
  $('#job-login-records')?.addEventListener('click',()=>showPasswordLoginRecords());
  $('#job-refresh-list')?.addEventListener('click',()=>{$('#detail-dialog').close();loadList('accounts',true);refreshMetrics();});
@@ -643,7 +666,7 @@ async function showPasswordLoginRecords(before='',history=[]){
  try{
   const data=await api('/admin/accounts/password-login?'+new URLSearchParams({before}));
   if(sessionVersion!==state.sessionVersion)return;
-  const statuses={pending:'等待执行',running:'登录中',credentials_ready:'凭据待入池',succeeded:'已入池',waiting_verification:'等待额外验证',failed:'登录失败',interrupted:'已中断'};
+  const statuses={pending:'等待执行',running:'登录中',credentials_ready:'凭据待入池',succeeded:'已入池',waiting_verification:'等待额外验证',failed:'登录失败',interrupted:'已中断',cancelled:'已取消'};
   showDetail(`<h2>账号登录记录</h2><p>显示处理阶段和结果，不展示密码、2FA 密钥或 Token。重试已取得凭据的任务会直接重新保存；重新登录已成功的账号，请回到账号密码导入重新提交。</p><div class="account-actions"><button class="button" id="login-records-new">账号密码导入</button><button class="button" id="login-records-oauth">浏览器授权</button><button class="button" id="login-records-refresh">刷新记录</button></div><div class="table-scroll" id="login-records-table"><table><thead><tr><th>账号 / 线路 / 分组</th><th>状态 / 阶段</th><th>处理结果</th><th>更新时间</th><th>操作</th></tr></thead><tbody>${(data.items||[]).map(item=>`<tr><td>${escapeHTML(item.email)}<div class="small muted">${item.route==='web'?'Web':'Codex'} · ${escapeHTML(accountGroupState.items?.find(g=>g.id===item.group_id)?.name||item.group_id)} · ${item.has_totp?'已配置 2FA':'无 2FA'}</div></td><td>${escapeHTML(statuses[item.status]||item.status)}<div class="small muted">${escapeHTML(item.stage||'—')}</div></td><td>${escapeHTML(item.message||'—')}</td><td>${date(item.updated_at)}</td><td><button class="text-button" data-login-retry="${escapeHTML(item.id)}" ${['pending','running','succeeded'].includes(item.status)?'disabled':''}>重试</button><button class="text-button" data-login-delete="${escapeHTML(item.id)}" ${['pending','running'].includes(item.status)?'disabled':''}>删除记录</button></td></tr>`).join('')||'<tr><td colspan="5">暂无记录</td></tr>'}</tbody></table></div><div class="account-actions"><button class="button" id="login-records-prev" ${history.length?'':'disabled'}>上一页</button><button class="button" id="login-records-next" ${data.next_cursor?'':'disabled'}>下一页</button></div><p class="small muted">“等待额外验证”已结束该次自动登录，不会持续重试或打开浏览器等待，可暂不处理。浏览器授权由你点击后开始新的流程。删除记录会移除该记录保存的凭据副本，不会删除号池中的账号。</p><div id="login-records-error" class="form-error" role="alert"></div>`,'LOGIN RECORDS');
   const table=$('#login-records-table');
   $('#login-records-new').onclick=showPasswordLogin;$('#login-records-oauth').onclick=showAccountAuthorization;
@@ -759,6 +782,8 @@ document.addEventListener('click',async event=>{
  if(event.target.closest('#notifications-read-all')){markAllNotificationsRead();return;}
  const notificationJob=event.target.closest('[data-notification-job]');
  if(notificationJob){const id=notificationJob.dataset.notificationJob;markNotificationRead(id);$('#notifications-panel').classList.add('hidden');$('#notifications-button').setAttribute('aria-expanded','false');notificationJob.disabled=true;try{showJob(await api('/admin/jobs/'+encodeURIComponent(id)));}catch(error){toast(error.message);}return;}
+ const loginControl=event.target.closest('[data-login-job-action]');
+ if(loginControl){if(state.demo||!state.connected)return;const {loginJobId:id,loginJobAction:action}=loginControl.dataset;if(action==='stop')confirmStopLoginJob(id);else await submitLoginJobAction(id,action,loginControl);return;}
  const jobButton=event.target.closest('[data-job]');
  if(jobButton){jobButton.disabled=true;try{showJob(await api('/admin/jobs/'+encodeURIComponent(jobButton.dataset.job)));}catch(error){toast(error.message);}finally{jobButton.disabled=false;}return;}
  const button=event.target.closest('[data-manage]');if(!button)return;

@@ -38,6 +38,7 @@ func (a *API) registerConsole(m *http.ServeMux) {
 	a.registerProxy(m)
 	m.HandleFunc("GET /admin/monitor/history", a.admin(a.monitorHistory))
 	m.HandleFunc("GET /admin/accounts", a.admin(a.consoleAccounts))
+	m.HandleFunc("GET /admin/accounts/summary", a.admin(a.consoleAccountQuotaSummary))
 	m.HandleFunc("GET /admin/requests", a.admin(a.consoleRequests))
 	m.HandleFunc("GET /admin/requests/{id}", a.admin(a.consoleRequest))
 	m.HandleFunc("GET /admin/requests/{id}/body/{kind}", a.admin(a.consoleBody))

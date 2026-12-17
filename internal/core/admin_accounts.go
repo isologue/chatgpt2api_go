@@ -23,24 +23,32 @@ type adminJobError struct {
 	Message   string `json:"message"`
 }
 type adminJob struct {
-	Waiting        int             `json:"waiting,omitempty"`
-	GroupID        string          `json:"group_id,omitempty"`
-	SourceGroupID  string          `json:"source_group_id,omitempty"`
-	PushKeyID      string          `json:"push_key_id,omitempty"`
-	GroupConflicts int             `json:"group_conflicts"`
-	Message        string          `json:"message,omitempty"`
-	ID             string          `json:"id"`
-	Kind           string          `json:"kind"`
-	Status         string          `json:"status"`
-	Total          int             `json:"total"`
-	Processed      int             `json:"processed"`
-	Imported       int             `json:"imported"`
-	Duplicates     int             `json:"duplicates"`
-	Succeeded      int             `json:"succeeded"`
-	Failed         int             `json:"failed"`
-	Errors         []adminJobError `json:"errors"`
-	Created        time.Time       `json:"created_at"`
-	Updated        time.Time       `json:"updated_at"`
+	LoginControl        bool            `json:"login_control,omitempty"`
+	LoginConcurrency    int             `json:"login_concurrency,omitempty"`
+	LoginTimeoutSeconds int64           `json:"login_timeout_seconds,omitempty"`
+	Active              int             `json:"active,omitempty"`
+	Pending             int             `json:"pending,omitempty"`
+	Cancelled           int             `json:"cancelled,omitempty"`
+	PausedAt            *time.Time      `json:"paused_at,omitempty"`
+	StoppedAt           *time.Time      `json:"stopped_at,omitempty"`
+	Waiting             int             `json:"waiting,omitempty"`
+	GroupID             string          `json:"group_id,omitempty"`
+	SourceGroupID       string          `json:"source_group_id,omitempty"`
+	PushKeyID           string          `json:"push_key_id,omitempty"`
+	GroupConflicts      int             `json:"group_conflicts"`
+	Message             string          `json:"message,omitempty"`
+	ID                  string          `json:"id"`
+	Kind                string          `json:"kind"`
+	Status              string          `json:"status"`
+	Total               int             `json:"total"`
+	Processed           int             `json:"processed"`
+	Imported            int             `json:"imported"`
+	Duplicates          int             `json:"duplicates"`
+	Succeeded           int             `json:"succeeded"`
+	Failed              int             `json:"failed"`
+	Errors              []adminJobError `json:"errors"`
+	Created             time.Time       `json:"created_at"`
+	Updated             time.Time       `json:"updated_at"`
 }
 type accountExporter interface {
 	ExportAccounts(context.Context, io.Writer) error

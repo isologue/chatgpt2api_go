@@ -17,6 +17,14 @@ CREATE TABLE IF NOT EXISTS core_account_logins(
  error_code text NOT NULL DEFAULT '',message text NOT NULL DEFAULT '',account_id text NOT NULL DEFAULT '',
  job_id text NOT NULL DEFAULT '',tokens jsonb,created_at timestamptz NOT NULL DEFAULT now(),updated_at timestamptz NOT NULL DEFAULT now(),
  UNIQUE(email,route));
+CREATE TABLE IF NOT EXISTS core_login_job_items(
+ job_id text NOT NULL,login_id text NOT NULL,position bigint NOT NULL,
+ status text NOT NULL DEFAULT 'pending',email text NOT NULL DEFAULT '',message text NOT NULL DEFAULT '',
+ PRIMARY KEY(job_id,login_id));
+CREATE INDEX IF NOT EXISTS core_login_job_items_pending ON core_login_job_items(job_id,status,position);
+CREATE INDEX IF NOT EXISTS core_login_job_items_login ON core_login_job_items(login_id,job_id);
+CREATE INDEX IF NOT EXISTS core_admin_jobs_open_login ON core_admin_jobs(created_at DESC,id DESC)
+ WHERE kind='password_login' AND status IN ('running','pausing','paused','stopping');
 
 `
 

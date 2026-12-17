@@ -78,6 +78,9 @@ type Engine struct {
 	logActive       atomic.Int64
 	importBusy      atomic.Bool
 	loginBusy       atomic.Bool
+	loginRunsMu     sync.Mutex
+	loginRuns       map[string]*passwordLoginRun
+	loginExecutor   passwordLoginExecutor
 	verifyBusy      atomic.Bool
 	deleteBusy      atomic.Bool
 	routingBusy     atomic.Bool

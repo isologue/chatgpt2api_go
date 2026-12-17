@@ -205,14 +205,21 @@ func accountSearchPattern(search string) string {
 	return "%" + search + "%"
 }
 
-func (s *Postgres) AccountCountMatching(ctx context.Context, search, status string) (int, error) {
+// 计数和额度汇总复用相同条件；不包含列表游标、排序或每页数量。
+func accountMatchingFilterSQL(ctx context.Context, search, status string) (string, []any) {
 	args := []any{accountSearchPattern(search), status, selectionGroup(ctx)}
 	importClause := accountImportSQL(selectedAccountImportRange(ctx), &args)
 	route, plan := selectedAccountRouting(ctx)
 	routeArg, planArg := len(args)+1, len(args)+2
 	args = append(args, route, plan)
+	filter := fmt.Sprintf(`($1='' OR COALESCE(data->>'email','') ILIKE $1 OR id ILIKE $1)`+availabilitySQL("2")+accountGroupSQL(selectionGroup(ctx), "3")+importClause+accountCredentialsSQL(selectedAccountCredentials(ctx))+` AND ($%d='' OR COALESCE(NULLIF(data->>'route',''),'web')=$%d) AND ($%d='' OR COALESCE(data->>'plan','')=$%d)`, routeArg, routeArg, planArg, planArg)
+	return filter, args
+}
+
+func (s *Postgres) AccountCountMatching(ctx context.Context, search, status string) (int, error) {
+	filter, args := accountMatchingFilterSQL(ctx, search, status)
 	var count int
-	err := s.db.QueryRow(ctx, fmt.Sprintf(`SELECT count(*) FROM core_accounts WHERE ($1='' OR COALESCE(data->>'email','') ILIKE $1 OR id ILIKE $1)`+availabilitySQL("2")+accountGroupSQL(selectionGroup(ctx), "3")+importClause+accountCredentialsSQL(selectedAccountCredentials(ctx))+` AND ($%d='' OR COALESCE(NULLIF(data->>'route',''),'web')=$%d) AND ($%d='' OR COALESCE(data->>'plan','')=$%d)`, routeArg, routeArg, planArg, planArg), args...).Scan(&count)
+	err := s.db.QueryRow(ctx, "SELECT count(*) FROM core_accounts WHERE "+filter, args...).Scan(&count)
 	return count, err
 }
 func (s *Postgres) DeleteManagedAccounts(ctx context.Context, ids []string) ([]string, error) {
@@ -284,11 +291,11 @@ func notificationJobsQuery(accountsOnly bool) string {
 	// 只对最多 40 条候选排序，避免对整个通知历史按表达式排序。
 	return `SELECT data FROM (
  (SELECT data,created_at,id,true AS pinned FROM core_admin_jobs
-  WHERE kind='password_login' AND status='running'
+  WHERE kind='password_login' AND status IN ('running','pausing','paused','stopping')
   ORDER BY created_at DESC,id DESC LIMIT 20)
  UNION ALL
  (SELECT data,created_at,id,false AS pinned FROM core_admin_jobs
-  WHERE NOT(kind='password_login' AND status='running')` + accountKinds + `
+  WHERE NOT(kind='password_login' AND status IN ('running','pausing','paused','stopping'))` + accountKinds + `
   ORDER BY created_at DESC,id DESC LIMIT 20)
 ) notification_jobs ORDER BY pinned DESC,created_at DESC,id DESC LIMIT 20`
 }
@@ -316,12 +323,15 @@ func (s *Postgres) listAdminJobs(ctx context.Context, query string) ([]adminJob,
 	return out, rows.Err()
 }
 func (s *Postgres) RecoverAdminJobs(ctx context.Context) error {
-	if _, err := s.db.Exec(ctx, `UPDATE core_account_logins SET status=CASE WHEN tokens IS NULL THEN 'interrupted' ELSE 'credentials_ready' END,
- stage='',error_code='login_interrupted',message='服务重启中断了登录任务，可重试；已取得的凭据会优先保存',updated_at=now()
- WHERE status IN ('pending','running')`); err != nil {
+	if err := s.recoverControlledPasswordLoginJobs(ctx); err != nil {
 		return err
 	}
-	_, err := s.db.Exec(ctx, "UPDATE core_admin_jobs SET status='failed',data=data || jsonb_build_object('status','failed','message','服务重启中断了任务，已完成的导入或校验结果保留，可重新提交','updated_at',now()),updated_at=now() WHERE status='running'")
+	if _, err := s.db.Exec(ctx, `UPDATE core_account_logins SET status=CASE WHEN tokens IS NULL THEN 'interrupted' ELSE 'credentials_ready' END,
+ stage='',error_code='login_interrupted',message='服务重启中断了登录任务，可重试；已取得的凭据会优先保存',updated_at=now()
+ WHERE status IN ('pending','running') AND NOT EXISTS(SELECT 1 FROM core_admin_jobs j WHERE j.id=job_id AND j.data->>'login_control'='true')`); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(ctx, "UPDATE core_admin_jobs SET status='failed',data=data || jsonb_build_object('status','failed','message','服务重启中断了任务，已完成的导入或校验结果保留，可重新提交','updated_at',now()),updated_at=now() WHERE status='running' AND NOT(kind='password_login' AND COALESCE(data->>'login_control','false')='true')")
 	return err
 }
 

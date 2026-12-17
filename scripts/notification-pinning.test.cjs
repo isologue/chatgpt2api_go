@@ -45,7 +45,7 @@ assert.equal(state.jobs.filter(j=>j.id===login.id).length,1);
 assert.ok(node('#notification-list').innerHTML.includes('1500 / 1997'));
 
 // 成功、失败、中断都解除置顶；等待人工验证不代表整批后台任务仍在执行。
-for(const status of ['completed','failed','interrupted']){
+for(const status of ['completed','failed','interrupted','stopped']){
  context.showJob({...login,status,processed:1997,waiting:4});
  html=node('#notification-list').innerHTML;
  assert.ok(!html.includes('置顶'),'terminal login must not stay pinned');

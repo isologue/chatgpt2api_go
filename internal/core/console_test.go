@@ -18,6 +18,10 @@ func (s *consoleTestStore) ConsoleAccounts(_ context.Context, q consoleQuery) (m
 	s.query = q
 	return map[string]any{"items": []any{}, "next_cursor": ""}, nil
 }
+func (s *consoleTestStore) AccountQuotaSummary(_ context.Context, q consoleQuery) (accountQuotaSummary, error) {
+	s.query = q
+	return accountQuotaSummary{TotalAccounts: 3, QuotaTotal: 7, QuotaKnownAccounts: 2, QuotaUnknownAccounts: 1}, nil
+}
 func (s *consoleTestStore) ConsoleRequests(_ context.Context, q consoleQuery) (map[string]any, error) {
 	s.query = q
 	return map[string]any{"items": []any{}, "next_cursor": ""}, nil
@@ -31,7 +35,7 @@ func TestConsoleRoutesAndConfiguration(t *testing.T) {
 	s := &consoleTestStore{memoryStore: newMemoryStore()}
 	e := &Engine{Config: c, Store: s, Pool: NewPool(nil, 1)}
 	handler := NewHandler(e)
-	for _, path := range []string{"/admin/config", "/admin/accounts", "/admin/requests", "/admin/requests/task_1"} {
+	for _, path := range []string{"/admin/config", "/admin/accounts", "/admin/accounts/summary", "/admin/requests", "/admin/requests/task_1"} {
 		for _, key := range []string{"", c.APIKey} {
 			if w := requestJSON(t, handler, "GET", path, "", key); w.Code != 401 {
 				t.Errorf("%s accepted a non-admin key: %d", path, w.Code)
@@ -72,7 +76,7 @@ func TestConsoleRoutesAndConfiguration(t *testing.T) {
 			t.Errorf("invalid query accepted: %s status=%d", path, w.Code)
 		}
 	}
-	for _, path := range []string{"/admin/", "/admin/app.css", "/admin/app.js", "/admin/auth.css", "/admin/account-test.js", "/admin/account-test.css"} {
+	for _, path := range []string{"/admin/", "/admin/app.css", "/admin/app.js", "/admin/auth.css", "/admin/account-test.js", "/admin/account-test.css", "/admin/account-quota.js"} {
 		req := httptest.NewRequest("GET", path, nil)
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, req)

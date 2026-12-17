@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -16,6 +15,7 @@ import (
 )
 
 func (a *API) registerPasswordLogin(m *http.ServeMux) {
+	m.HandleFunc("POST /admin/jobs/{id}/{action}", a.admin(a.controlPasswordLogin))
 	m.HandleFunc("GET /admin/accounts/password-login", a.admin(a.listPasswordLogins))
 	m.HandleFunc("POST /admin/accounts/password-login", a.admin(a.startPasswordLogin))
 	m.HandleFunc("POST /admin/accounts/password-login/preview", a.admin(a.previewPasswordLogin))
@@ -98,15 +98,23 @@ func (a *API) startPasswordLogin(w http.ResponseWriter, r *http.Request) {
 	var reservedIDs []string
 	job := newAdminJob("password_login")
 	defer func() {
+		// loginBusy 只保护创建/删除记录的准备阶段；未结束批次由持久化状态拦截。
+		defer e.loginBusy.Store(false)
 		if !handed {
 			for _, id := range reservedIDs {
 				a.setPasswordLoginState(pg, id, "interrupted", "", "login_not_started", "任务未能启动，请重试", "")
 			}
-			e.loginBusy.Store(false)
 		}
 	}()
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
+	if open, err := pg.unfinishedPasswordLoginJob(ctx); err != nil {
+		managementError(w, err)
+		return
+	} else if open != "" {
+		sendError(w, Err(409, "login_busy", "已有未结束的账密登录任务，请先继续、停止或等待完成"))
+		return
+	}
 	validatedGroups := map[string]bool{}
 	validateGroup := func(group string) error {
 		if validatedGroups[group] {
@@ -203,64 +211,25 @@ func (a *API) startPasswordLogin(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	job.Total = len(ids)
-	handed = a.startAdminJob(w, r, pg, job, func(j *adminJob) {
-		defer e.loginBusy.Store(false)
-		type result struct {
-			id, email string
-			err       error
-		}
-		workers := min(in.Concurrency, len(ids))
-		queue := make(chan string)
-		results := make(chan result, workers)
-		var wg sync.WaitGroup
-		for range workers {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for id := range queue {
-					email, err := a.runPasswordLogin(pg, id, time.Duration(in.TimeoutSeconds)*time.Second)
-					results <- result{id, email, err}
-				}
-			}()
-		}
-		go func() {
-			defer close(queue)
-			for _, id := range ids {
-				select {
-				case <-e.root.Done():
-					return
-				case queue <- id:
-				}
-			}
-		}()
-		go func() { wg.Wait(); close(results) }()
-		for res := range results {
-			j.Processed++
-			if res.err == nil {
-				j.Succeeded++
-			} else if loginWaiting(res.err) {
-				j.Waiting++
-				if len(j.Errors) < 100 {
-					j.Errors = append(j.Errors, adminJobError{Kind: "waiting_verification", AccountID: res.id, Email: res.email, Message: AsError(res.err).Message})
-				}
-			} else {
-				jobFailure(j, res.id, res.email, AsError(res.err).Message)
-			}
-			a.saveJob(pg, j)
-		}
-		j.Status = "completed"
-		if e.root.Err() != nil {
-			j.Status = "failed"
-			j.Message = "服务停止中断了任务，已保存的凭据和入池结果保留，可重新提交"
-			cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			_, cleanupErr := pg.db.Exec(cleanupCtx, `UPDATE core_account_logins SET status='interrupted',stage='',error_code='login_interrupted',message='服务停止，任务未执行，可重试',updated_at=now() WHERE job_id=$1 AND status='pending'`, j.ID)
-			cancel()
-			if cleanupErr != nil {
-				e.Stats.PersistenceErrors.Add(1)
-			}
-		}
-		a.saveJob(pg, j)
-	})
+	job.LoginControl = true
+	job.LoginConcurrency = in.Concurrency
+	job.LoginTimeoutSeconds = in.TimeoutSeconds
+	job.Pending = job.Total
+	e.admission.RLock()
+	if e.closing.Load() {
+		e.admission.RUnlock()
+		sendError(w, Err(503, "shutting_down", "服务正在停止"))
+		return
+	}
+	if err := pg.createPasswordLoginJob(ctx, job, ids); err != nil {
+		e.admission.RUnlock()
+		managementError(w, err)
+		return
+	}
+	a.ensurePasswordLoginRun(pg, job)
+	e.admission.RUnlock()
+	handed = true
+	sendJSON(w, 202, job)
 }
 func loginWaiting(err error) bool {
 	switch AsError(err).Code {
@@ -316,7 +285,10 @@ func (a *API) keepLoginTokens(pg *Postgres, id string, tokens json.RawMessage) e
 	}
 	return Err(503, "login_tokens_recovery_saved", "已取得凭据，数据库保存失败，凭据已保存在持久卷 .login-recovery 目录；重试会优先保存这份凭据")
 }
-func (a *API) runPasswordLogin(pg *Postgres, id string, timeout time.Duration) (email string, err error) {
+func (a *API) runPasswordLogin(pg *Postgres, id string, timeout time.Duration) (string, error) {
+	return a.runPasswordLoginContext(a.Engine.root, pg, id, timeout)
+}
+func (a *API) runPasswordLoginContext(parent context.Context, pg *Postgres, id string, timeout time.Duration) (email string, err error) {
 	var in passwordLoginInput
 	defer func() {
 		if err != nil {
@@ -324,14 +296,14 @@ func (a *API) runPasswordLogin(pg *Postgres, id string, timeout time.Duration) (
 			if loginWaiting(err) {
 				status = "waiting_verification"
 			}
-			if a.Engine.root.Err() != nil {
+			if parent.Err() != nil {
 				status = "interrupted"
 			}
 			apiErr := AsError(err)
 			a.setPasswordLoginState(pg, id, status, "", apiErr.Code, apiErr.Message, "")
 		}
 	}()
-	ctx, cancel := context.WithTimeout(a.Engine.root, timeout)
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	in, tokens, err := pg.loadLoginInput(ctx, id)
 	if err != nil {
@@ -414,6 +386,13 @@ func (a *API) deletePasswordLogin(w http.ResponseWriter, r *http.Request) {
 	defer a.Engine.loginBusy.Store(false)
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
+	if locked, err := pg.loginRecordInOpenJob(ctx, id); err != nil {
+		managementError(w, err)
+		return
+	} else if locked {
+		sendError(w, Err(409, "login_busy", "该记录属于未结束任务，请先停止任务再删除"))
+		return
+	}
 	tag, err := pg.db.Exec(ctx, "DELETE FROM core_account_logins WHERE id=$1", id)
 	if err != nil {
 		managementError(w, err)
