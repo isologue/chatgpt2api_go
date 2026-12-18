@@ -70,25 +70,26 @@ func TestPostgresAccountQuotaSummary(t *testing.T) {
 	c := testConfig(t)
 	h := NewHandler(&Engine{Config: c, Store: pg, Pool: NewPool(accounts, 1)})
 	for _, tc := range []struct {
-		name, query           string
-		total, known, unknown int64
-		quota                 float64
+		name, query                                      string
+		total, known, unknown, available, availableKnown int64
+		quota, availableQuota                            float64
 	}{
-		{"all", "", 8, 5, 3, 29.5},
-		{"enabled", "status=enabled", 7, 4, 3, 24.5},
-		{"disabled", "status=disabled", 1, 1, 0, 5},
-		{"group", "group_id=ungrouped", 7, 4, 3, 27},
-		{"other group", "group_id=" + group, 1, 1, 0, 2.5},
-		{"route", "route=codex", 1, 1, 0, 2.5},
-		{"plan", "plan=pro", 1, 1, 0, 2.5},
-		{"complete credentials", "credentials_complete=true", 2, 2, 0, 22},
-		{"incomplete credentials", "credentials_complete=false", 6, 3, 3, 7.5},
-		{"import date", "imported_from=2026-12-15&imported_to=2026-12-15", 7, 4, 3, 27},
-		{"search", "q=" + url.QueryEscape(accounts[1].Email), 1, 1, 0, 20},
-		{"unknown", "q=" + url.QueryEscape(accounts[2].Email), 1, 0, 1, 0},
-		{"zero", "q=" + url.QueryEscape(accounts[3].Email), 1, 1, 0, 0},
-		{"empty", "q=does-not-match", 0, 0, 0, 0},
-		{"combined", "group_id=ungrouped&status=enabled&route=web&plan=free&credentials_complete=true&imported_from=2026-12-15&imported_to=2026-12-15", 2, 2, 0, 22},
+		{"all", "", 8, 5, 3, 4, 3, 29.5, 24.5},
+		{"enabled", "status=enabled", 7, 4, 3, 4, 3, 24.5, 24.5},
+		{"disabled", "status=disabled", 1, 1, 0, 0, 0, 5, 0},
+		{"available", "status=available", 4, 3, 1, 4, 3, 24.5, 24.5},
+		{"group", "group_id=ungrouped", 7, 4, 3, 4, 2, 27, 22},
+		{"other group", "group_id=" + group, 1, 1, 0, 1, 1, 2.5, 2.5},
+		{"route", "route=codex", 1, 1, 0, 1, 1, 2.5, 2.5},
+		{"plan", "plan=pro", 1, 1, 0, 1, 1, 2.5, 2.5},
+		{"complete credentials", "credentials_complete=true", 2, 2, 0, 2, 2, 22, 22},
+		{"incomplete credentials", "credentials_complete=false", 6, 3, 3, 3, 1, 7.5, 2.5},
+		{"import date", "imported_from=2026-12-15&imported_to=2026-12-15", 7, 4, 3, 4, 3, 27, 22},
+		{"search", "q=" + url.QueryEscape(accounts[1].Email), 1, 1, 0, 1, 1, 20, 20},
+		{"unknown", "q=" + url.QueryEscape(accounts[2].Email), 1, 0, 1, 1, 0, 0, 0},
+		{"zero", "q=" + url.QueryEscape(accounts[3].Email), 1, 1, 0, 0, 0, 0, 0},
+		{"empty", "q=does-not-match", 0, 0, 0, 0, 0, 0, 0},
+		{"combined", "group_id=ungrouped&status=enabled&route=web&plan=free&credentials_complete=true&imported_from=2026-12-15&imported_to=2026-12-15", 2, 2, 0, 2, 2, 22, 22},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := requestJSON(t, h, "GET", "/admin/accounts/summary?"+tc.query, "", c.AdminKey)
@@ -99,8 +100,8 @@ func TestPostgresAccountQuotaSummary(t *testing.T) {
 			if err := json.Unmarshal(w.Body.Bytes(), &summary); err != nil {
 				t.Fatal(err)
 			}
-			if summary.TotalAccounts != tc.total || summary.QuotaKnownAccounts != tc.known || summary.QuotaUnknownAccounts != tc.unknown || math.Abs(summary.QuotaTotal-tc.quota) > 0.000001 || summary.UpdatedAt.IsZero() {
-				t.Fatalf("summary %+v; expected total=%d quota=%v known=%d unknown=%d", summary, tc.total, tc.quota, tc.known, tc.unknown)
+			if summary.TotalAccounts != tc.total || summary.QuotaKnownAccounts != tc.known || summary.QuotaUnknownAccounts != tc.unknown || summary.AvailableAccounts != tc.available || summary.AvailableQuotaKnownCount != tc.availableKnown || math.Abs(summary.QuotaTotal-tc.quota) > 0.000001 || math.Abs(summary.AvailableQuotaTotal-tc.availableQuota) > 0.000001 || summary.UpdatedAt.IsZero() {
+				t.Fatalf("summary %+v; expected total=%d quota=%v available=%d available_quota=%v", summary, tc.total, tc.quota, tc.available, tc.availableQuota)
 			}
 			q, err := readConsoleQuery(httptest.NewRequest("GET", "/admin/accounts?"+tc.query+"&limit=1", nil))
 			if err != nil {
@@ -124,7 +125,7 @@ func TestPostgresAccountQuotaSummary(t *testing.T) {
 			}
 			q.Sort, q.Order, q.Cursor, q.Limit = "score", "desc", "ignored-by-summary", 1
 			other, err := pg.AccountQuotaSummary(ctx, q)
-			if err != nil || other.QuotaTotal != summary.QuotaTotal || other.TotalAccounts != summary.TotalAccounts {
+			if err != nil || other.QuotaTotal != summary.QuotaTotal || other.AvailableQuotaTotal != summary.AvailableQuotaTotal || other.TotalAccounts != summary.TotalAccounts {
 				t.Fatal("summary changed with pagination/sort", other, err)
 			}
 		})
@@ -136,7 +137,7 @@ func TestPostgresAccountQuotaSummary(t *testing.T) {
 	if _, err := pg.db.Exec(ctx, `UPDATE core_accounts SET data=jsonb_set(data,'{quota}','9') WHERE id=$1`, accounts[0].ID); err != nil {
 		t.Fatal(err)
 	}
-	if fresh, err := pg.AccountQuotaSummary(ctx, consoleQuery{Search: accounts[0].Email}); err != nil || fresh.QuotaTotal != 9 {
+	if fresh, err := pg.AccountQuotaSummary(ctx, consoleQuery{Search: accounts[0].Email}); err != nil || fresh.QuotaTotal != 9 || fresh.AvailableQuotaTotal != 9 {
 		t.Fatal("summary did not refresh", fresh, err)
 	}
 	for _, raw := range []string{`"bad"`, `{}`, `false`, `-2`, `null`} {

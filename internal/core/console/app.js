@@ -753,16 +753,19 @@ async function startTokenRefresh(selection,all=false){
  const payload=selection&&!Array.isArray(selection)&&typeof selection==='object'?selection:all?{all:true}:{ids:selection};
  const job=await api('/admin/accounts/refresh-token',{method:'POST',body:JSON.stringify(payload)});showJob(job);refreshJobs();
 }
-$('#accounts-export').addEventListener('click',async()=>{
+$('#accounts-export').addEventListener('click',()=>{
  if(state.demo){toast('演示模式不导出账号。');return;}if(!state.connected){showConnection();return;}
- const button=$('#accounts-export');button.disabled=true;button.textContent='正在导出…';
- try{
-  const response=await adminFetch('/admin/accounts/export?'+new URLSearchParams({q:$('#accounts-search').value.trim(),status:$('#accounts-status').value,group_id:accountGroupState.selected,route:$('#accounts-route').value,plan:$('#accounts-plan').value,credentials_complete:$('#accounts-credentials-complete').value,imported_from:$('#accounts-imported-from').value,imported_to:$('#accounts-imported-to').value}),{timeout:300000});
-  if(!response.ok){throw new Error(`账号导出失败（${response.status}）`);}
-  const blob=await response.blob();
-  // fetch 会将响应传输中断视为失败；直接保存 Blob，避免完整 JSON 解码放大内存。
-  const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download=`accounts-full-${new Date().toISOString().slice(0,10)}.json`;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('完整账号数据已导出。');
- }catch(error){toast(error.message||'账号导出失败。');}finally{button.disabled=false;button.textContent='完整导出';}
+ showDetail('<h2>导出账号</h2><label class="form-label" for="account-export-format">导出格式</label><select class="group-input" id="account-export-format"><option value="json">完整账号数据（JSON）</option><option value="credentials_txt">账密2FA（TXT）</option></select><p class="small muted">账密2FA 格式为邮箱----密码----2FA，每行一个账号。只导出三项都存在且不含分隔符/换行的记录；密文不会解密导出。导出结果遵循当前分组和筛选条件。</p><div class="form-error" id="account-export-error" role="alert"></div><button class="button primary" id="account-export-start">导出并下载</button>','EXPORT ACCOUNTS');
+ $('#account-export-start').onclick=async event=>{
+  const button=event.currentTarget,format=$('#account-export-format').value;button.disabled=true;button.textContent='正在导出…';
+  try{
+   const params=new URLSearchParams({q:$('#accounts-search').value.trim(),status:$('#accounts-status').value,group_id:accountGroupState.selected,route:$('#accounts-route').value,plan:$('#accounts-plan').value,credentials_complete:$('#accounts-credentials-complete').value,imported_from:$('#accounts-imported-from').value,imported_to:$('#accounts-imported-to').value,format});
+   const response=await adminFetch('/admin/accounts/export?'+params,{timeout:300000});
+   if(!response.ok)throw new Error(`账号导出失败（${response.status}）`);
+   const blob=await response.blob(),url=URL.createObjectURL(blob),extension=format==='credentials_txt'?'txt':'json',prefix=format==='credentials_txt'?'accounts-credentials':'accounts-full';
+   const link=document.createElement('a');link.href=url;link.download=`${prefix}-${new Date().toISOString().slice(0,10)}.${extension}`;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast(format==='credentials_txt'?'账密2FA TXT 已导出。':'完整账号 JSON 已导出。');
+  }catch(error){$('#account-export-error').textContent=error.message||'账号导出失败。';}finally{if(button.isConnected){button.disabled=false;button.textContent='导出并下载';}}
+ };
 });
 $('#accounts-import').addEventListener('click',showImport);
 $('#accounts-verify-all').addEventListener('click',()=>{
@@ -1201,7 +1204,7 @@ function initAccountGroupsUI(){
  $('#accounts-body').addEventListener('click',event=>{const button=event.target.closest('[data-group-account]');if(button)showMoveAccounts({ids:[button.dataset.groupAccount]});});
  const header=$('#page-accounts thead tr');header.lastElementChild.insertAdjacentHTML('beforebegin','<th>分组</th>');
  $('#account-summary').setAttribute('aria-label','全池运行概览，不受列表分组筛选影响');$('#account-summary').title='全池运行概览，不受列表分组筛选影响';
- $('#accounts-verify-all').textContent='刷新筛选额度';$('#accounts-refresh-at-all').textContent='刷新筛选 AT';$('#accounts-export').title='完整导出当前分组与筛选结果，包含全部凭据和分组信息';
+ $('#accounts-verify-all').textContent='刷新筛选额度';$('#accounts-refresh-at-all').textContent='刷新筛选 AT';$('#accounts-export').textContent='导出账号';$('#accounts-export').title='导出当前分组与筛选结果，可选完整 JSON 或账密2FA TXT';
 }
 async function showAccountGroups(){
  try{

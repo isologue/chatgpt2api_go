@@ -53,6 +53,9 @@ type adminJob struct {
 type accountExporter interface {
 	ExportAccounts(context.Context, io.Writer) error
 }
+type accountCredentialExporter interface {
+	ExportAccountCredentials(context.Context, io.Writer) error
+}
 
 type accountManager interface {
 	InsertManagedAccounts(context.Context, []Account) ([]Account, error)
@@ -898,11 +901,36 @@ func (a *API) exportAccounts(w http.ResponseWriter, r *http.Request) {
 		sendError(w, Err(400, "invalid_selection", "账号筛选无效"))
 		return
 	}
+	format := r.URL.Query().Get("format")
+	if format != "" && format != "json" && format != "credentials_txt" {
+		sendError(w, Err(400, "invalid_export_format", "导出格式仅支持 json 或 credentials_txt"))
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.WithValue(r.Context(), exportSelectionKey{}, q), 5*time.Minute)
 	defer cancel()
 	controller := http.NewResponseController(w)
 	_ = controller.SetWriteDeadline(time.Now().Add(5 * time.Minute))
 	defer controller.SetWriteDeadline(time.Time{})
+	if format == "credentials_txt" {
+		credentialExporter, ok := a.Engine.Store.(accountCredentialExporter)
+		if !ok {
+			sendError(w, Err(503, "export_unavailable", "当前存储不支持账密 2FA 导出"))
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Content-Disposition", `attachment; filename="accounts-credentials.txt"`)
+		w.Header().Set("Cache-Control", "no-store")
+		stream := &exportWriter{ResponseWriter: w}
+		if err := credentialExporter.ExportAccountCredentials(ctx, stream); err != nil {
+			if !stream.started {
+				w.Header().Del("Content-Disposition")
+				sendError(w, Err(503, "account_export_failed", "账密 2FA 导出失败，请重试"))
+				return
+			}
+			panic(http.ErrAbortHandler)
+		}
+		return
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="accounts-full.json"`)
 	w.Header().Set("Cache-Control", "no-store")

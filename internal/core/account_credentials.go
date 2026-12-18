@@ -5,9 +5,11 @@ import "context"
 // 保存状态不等于有效性或可解密性；与账号列表的密码 / 2FA 两列共用判定。
 const accountHasPasswordSQL = `COALESCE(
  (jsonb_typeof(data->'password')='string' AND btrim(data->>'password',E' \t\r\n')<>'') OR
+ (jsonb_typeof(data->'extra'->'password')='string' AND btrim(data->'extra'->>'password',E' \t\r\n')<>'') OR
  (jsonb_typeof(data->'password_enc')='string' AND btrim(data->>'password_enc',E' \t\r\n')<>''),false)`
 const accountHasTOTPSQL = `COALESCE(
  (jsonb_typeof(data->'totp_secret')='string' AND btrim(data->>'totp_secret',E' \t\r\n')<>'') OR
+ (jsonb_typeof(data->'extra'->'totp_secret')='string' AND btrim(data->'extra'->>'totp_secret',E' \t\r\n')<>'') OR
  (jsonb_typeof(data->'totp_secret_enc')='string' AND btrim(data->>'totp_secret_enc',E' \t\r\n')<>''),false)`
 const accountCompleteCredentialsSQL = `(COALESCE(
  jsonb_typeof(data->'email')='string' AND btrim(data->>'email',E' \t\r\n')<>'',false)

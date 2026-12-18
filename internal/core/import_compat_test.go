@@ -20,7 +20,7 @@ import (
 
 func TestCPAAndSubAccountCompatibility(t *testing.T) {
 	cpa := `{"type":"web","email":"cpa@example.invalid","access_token":"fixture-at","refresh_token":"fixture-rt","session_token":"fixture-session","id_token":"fixture-id","expired":"","last_refresh":"","account_id":"fixture-account","credentials":{"chatgpt_user_id":"fixture-user"},"custom":1234567890123456789}`
-	sub := `{"data":{"type":"sub2api-data","version":1,"exported_at":"2026-11-03","proxies":[{"name":"fixture-proxy","password":"fixture-secret"}],"accounts":[{"name":"sub@example.invalid","platform":"openai","type":"oauth","credentials":{"access_token":"sub-at","refresh_token":"sub-rt","email":"sub@example.invalid","authConfig":{"clientId":"source-client"}},"extra":{"source":"fixture"},"concurrency":7,"priority":4,"model_mapping":{"a":"b"}}]}}`
+	sub := `{"data":{"type":"sub2api-data","version":1,"exported_at":"2026-11-03","proxies":[{"name":"fixture-proxy","password":"fixture-secret"}],"accounts":[{"name":"sub@example.invalid","platform":"openai","type":"oauth","credentials":{"access_token":"sub-at","refresh_token":"sub-rt","email":"sub@example.invalid","authConfig":{"clientId":"source-client"}},"extra":{"password":"fixture-password","totp_secret":"fixture-totp","source":"fixture"},"concurrency":7,"priority":4,"model_mapping":{"a":"b"}}]}}`
 	for _, input := range []string{cpa, sub} {
 		aa, err := ParseAccounts([]byte(input))
 		if err != nil || len(aa) != 1 {
@@ -39,7 +39,7 @@ func TestCPAAndSubAccountCompatibility(t *testing.T) {
 			t.Fatal("export/reimport did not retain full account")
 		}
 		if strings.Contains(input, "sub2api-data") {
-			if a.ClientID != "source-client" || !bytes.Contains(raw, []byte("fixture-secret")) || !bytes.Contains(raw, []byte("model_mapping")) {
+			if a.ClientID != "source-client" || string(a.Extra["password"]) != `"fixture-password"` || string(a.Extra["totp_secret"]) != `"fixture-totp"` || !bytes.Contains(raw, []byte("fixture-secret")) || !bytes.Contains(raw, []byte("model_mapping")) {
 				t.Fatal("nested fields or envelope metadata lost")
 			}
 		} else if !bytes.Contains(raw, []byte("1234567890123456789")) {
@@ -115,7 +115,7 @@ func TestPostgresSubPushProtocol(t *testing.T) {
 	if w := call("GET", path, "", key); w.Code != 200 || !strings.Contains(w.Body.String(), `"accounts":[]`) {
 		t.Fatal("probe failed")
 	}
-	body := `{"data":{"type":"sub2api-data","version":1,"proxies":[],"accounts":[{"name":"fixture@example.invalid","platform":"openai","type":"oauth","credentials":{"access_token":"push-at","refresh_token":"push-rt","client_id":"source-client"},"extra":{"password":"fixture-password"}},{"platform":"unsupported","credentials":{"access_token":"no"}}]}}`
+	body := `{"data":{"type":"sub2api-data","version":1,"proxies":[],"accounts":[{"name":"fixture@example.invalid","platform":"openai","type":"oauth","credentials":{"access_token":"push-at","refresh_token":"push-rt","client_id":"source-client"},"extra":{"password":"fixture-password","totp_secret":"fixture-totp","source":"gpt-plus-xian"}},{"platform":"unsupported","credentials":{"access_token":"no"}}]}}`
 	w = call("POST", path, body, key)
 	if w.Code != 200 {
 		t.Fatal("push failed", w.Code, w.Body.String())
@@ -152,8 +152,12 @@ func TestPostgresSubPushProtocol(t *testing.T) {
 	if json.Unmarshal(out.Bytes(), &aa) != nil || len(aa) != 1 || aa[0].RefreshToken != "push-rt" || aa[0].ClientID != "source-client" {
 		t.Fatal("credentials not retained")
 	}
-	if !bytes.Contains(out.Bytes(), []byte("fixture-password")) {
-		t.Fatal("extra lost")
+	if !bytes.Contains(out.Bytes(), []byte(`"password":"fixture-password"`)) || !bytes.Contains(out.Bytes(), []byte(`"totp_secret":"fixture-totp"`)) {
+		t.Fatal("top-level password or TOTP lost")
+	}
+	credentialExport := requestJSON(t, h, "GET", "/admin/accounts/export?format=credentials_txt", "", c.AdminKey)
+	if credentialExport.Code != 200 || credentialExport.Header().Get("Content-Type") != "text/plain; charset=utf-8" || !strings.Contains(credentialExport.Header().Get("Content-Disposition"), "accounts-credentials.txt") || credentialExport.Body.String() != "fixture@example.invalid----fixture-password----fixture-totp\n" {
+		t.Fatal("credential TXT export mismatch", credentialExport.Code, credentialExport.Header(), credentialExport.Body.String())
 	}
 	changed := strings.ReplaceAll(body, "push-rt", "replacement-rt")
 	w = call("POST", path, changed, key)

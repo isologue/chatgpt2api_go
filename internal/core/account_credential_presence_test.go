@@ -24,6 +24,7 @@ func TestPostgresAccountCredentialPresence(t *testing.T) {
 		{"null", map[string]any{"password": nil, "totp_secret": nil}, false, false},
 		{"wrong types", map[string]any{"password": false, "totp_secret": []string{"not-a-secret"}, "password_enc": 123, "totp_secret_enc": map[string]any{"bad": true}}, false, false},
 		{"encrypted", map[string]any{"password_enc": "private-password-ciphertext", "totp_secret_enc": "private-totp-ciphertext"}, true, true},
+		{"legacy nested extra credentials", map[string]any{"extra": map[string]any{"password": "nested-password", "totp_secret": "nested-totp"}}, true, true},
 		{"empty encrypted", map[string]any{"password_enc": " \t\r\n", "totp_secret_enc": nil}, false, false},
 		{"mfa flag without secret", map[string]any{"mfa_enabled": true}, false, false},
 		{"metadata only", map[string]any{"source_record": map[string]any{"password": "nested-private-password", "totp_secret": "nested-private-totp"}}, false, false},

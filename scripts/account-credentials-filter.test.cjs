@@ -3,7 +3,7 @@ const fs=require('node:fs');
 const vm=require('node:vm');
 const source=fs.readFileSync('internal/core/console/app.js','utf8');
 const html=fs.readFileSync('internal/core/console/index.html','utf8');
-const nodes=new Map(),calls=[],downloads=[],loads=[],toasts=[];
+ const nodes=new Map(),calls=[],downloads=[],loads=[],toasts=[];let detailHTML='';
 const node=id=>{
  if(!nodes.has(id))nodes.set(id,{value:'',disabled:false,handlers:{},addEventListener(event,fn){this.handlers[event]=fn;},insertAdjacentHTML(){},classList:{toggle(){}}});
  return nodes.get(id);
@@ -18,7 +18,7 @@ const context={
  api:async path=>{calls.push(path);return {total:2};},
  adminFetch:async path=>{downloads.push(path);return {ok:true,blob:async()=>({})};},
  URL:{createObjectURL:()=> 'blob:fixture',revokeObjectURL(){}},document:{createElement:()=>({click(){}})},setTimeout(){},
- loadList:(...args)=>loads.push(args),toast:message=>toasts.push(message),
+ loadList:(...args)=>loads.push(args),toast:message=>toasts.push(message),showDetail:html=>{detailHTML=html;node('account-export-format').value='json';node('account-export-start').disabled=false;},
  renderList(){},updateAccountSelectionUI(){},resetAccountSelection(){selection.version++;selection.allMatching=false;},
  confirmAccountSelection(){},showBulkAccountRouting(){},showBulkAccountEnabled(){},
 };
@@ -43,6 +43,7 @@ vm.runInContext(between("$('#accounts-export').addEventListener(","$('#accounts-
  assert.equal(selection.allMatching,true);assert.equal(selection.total,2);
  assert.equal(context.accountSelectionPayload().credentials_complete,'true');
  await node('accounts-export').handlers.click();
+ await node('account-export-start').onclick({currentTarget:node('account-export-start')});
  assert.equal(new URLSearchParams(downloads[0].split('?')[1]).get('credentials_complete'),'true');
 
  node('accounts-credentials-complete').value='false';
@@ -56,7 +57,10 @@ vm.runInContext(between("$('#accounts-export').addEventListener(","$('#accounts-
  assert.equal(context.accountSelectionPayload().credentials_complete,'false');
  assert.equal(new URLSearchParams(calls[1].split('?')[1]).get('credentials_complete'),'false');
  await node('accounts-export').handlers.click();
+ node('account-export-format').value='credentials_txt';
+ await node('account-export-start').onclick({currentTarget:node('account-export-start')});
  assert.equal(new URLSearchParams(downloads[1].split('?')[1]).get('credentials_complete'),'false');
+ assert.match(detailHTML,/账密2FA/);
  const select=html.match(/<select id="accounts-credentials-complete"[^>]*>(.*?)<\/select>/)[1];
  assert.deepEqual([...select.matchAll(/value="([^"]*)"/g)].map(m=>m[1]),['','true','false']);
  console.log('PASS: credential completeness query/count/bulk/export propagation, filter changes clear selection, stale-selection protection and three options');

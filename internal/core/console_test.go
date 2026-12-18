@@ -20,7 +20,7 @@ func (s *consoleTestStore) ConsoleAccounts(_ context.Context, q consoleQuery) (m
 }
 func (s *consoleTestStore) AccountQuotaSummary(_ context.Context, q consoleQuery) (accountQuotaSummary, error) {
 	s.query = q
-	return accountQuotaSummary{TotalAccounts: 3, QuotaTotal: 7, QuotaKnownAccounts: 2, QuotaUnknownAccounts: 1}, nil
+	return accountQuotaSummary{TotalAccounts: 3, QuotaTotal: 7, QuotaKnownAccounts: 2, QuotaUnknownAccounts: 1, AvailableAccounts: 2, AvailableQuotaTotal: 5, AvailableQuotaKnownCount: 1}, nil
 }
 func (s *consoleTestStore) ConsoleRequests(_ context.Context, q consoleQuery) (map[string]any, error) {
 	s.query = q

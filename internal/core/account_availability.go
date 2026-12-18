@@ -136,8 +136,14 @@ func availabilitySQL(statusArg string) string {
 		($%s='cooling' AND COALESCE(managed_enabled,(data->>'enabled')::boolean,false) AND COALESCE((data->>'rate_limited_until')::timestamptz,'epoch'::timestamptz)<=now() AND
 			(COALESCE((data->>'available_at')::timestamptz,'epoch'::timestamptz)>now() OR
 			(COALESCE((data->>'quota')::double precision,1)<=0 AND ((data->>'quota_reset_at') IS NULL OR (data->>'quota_reset_at')::timestamptz>now())))) OR
-		($%s='available' AND COALESCE(managed_enabled,(data->>'enabled')::boolean,false) AND
-			COALESCE((data->>'rate_limited_until')::timestamptz,'epoch'::timestamptz)<=now() AND
-			COALESCE((data->>'available_at')::timestamptz,'epoch'::timestamptz)<=now() AND
-			(COALESCE((data->>'quota')::double precision,1)>0 OR ((data->>'quota_reset_at') IS NOT NULL AND (data->>'quota_reset_at')::timestamptz<=now()))))`, statusArg, statusArg, statusArg, statusArg, statusArg, statusArg)
+		($%s='available' AND %s))`, statusArg, statusArg, statusArg, statusArg, statusArg, statusArg, accountAvailableSQL())
+}
+
+func accountAvailableSQL() string {
+	return `COALESCE(managed_enabled,(data->>'enabled')::boolean,false) AND
+		COALESCE((data->>'rate_limited_until')::timestamptz,'epoch'::timestamptz)<=now() AND
+		COALESCE((data->>'available_at')::timestamptz,'epoch'::timestamptz)<=now() AND
+		CASE WHEN jsonb_typeof(data->'quota')='number' THEN
+			((data->>'quota')::numeric>0 OR ((data->>'quota')::numeric<=0 AND (data->>'quota_reset_at') IS NOT NULL AND (data->>'quota_reset_at')::timestamptz<=now()))
+		ELSE true END`
 }

@@ -372,3 +372,36 @@ func (s *Postgres) ExportAccounts(ctx context.Context, w io.Writer) error {
 	_, err = io.WriteString(w, "\n]\n")
 	return err
 }
+
+func (s *Postgres) ExportAccountCredentials(ctx context.Context, w io.Writer) error {
+	q := exportSelection(ctx)
+	args := []any{q.Search, q.Status, q.GroupID, q.Route, q.Plan}
+	importClause := accountImportSQL(accountImportRange{q.ImportedFrom, q.ImportedTo}, &args)
+	where := ` WHERE ($1='' OR COALESCE(data->>'email','') ILIKE '%'||$1||'%' OR id ILIKE '%'||$1||'%')` +
+		availabilitySQL("2") + accountGroupSQL(q.GroupID, "3") + importClause + accountCredentialsSQL(q.CredentialsComplete) +
+		` AND ($4='' OR COALESCE(NULLIF(data->>'route',''),'web')=$4) AND ($5='' OR COALESCE(data->>'plan','')=$5)`
+	field := func(key string) string {
+		return `(CASE WHEN jsonb_typeof(data->'` + key + `')='string' THEN data->>'` + key +
+			`' WHEN jsonb_typeof(data->'extra'->'` + key + `')='string' THEN data->'extra'->>'` + key +
+			`' ELSE '' END)`
+	}
+	email, password, totp := field("email"), field("password"), field("totp_secret")
+	eligible := ` AND ` + email + `<>'' AND ` + password + `<>'' AND ` + totp + `<>''` +
+		` AND position('----' in ` + email + `)=0 AND position('----' in ` + password + `)=0 AND position('----' in ` + totp + `)=0` +
+		` AND ` + email + ` !~ E'[\\r\\n]' AND ` + password + ` !~ E'[\\r\\n]' AND ` + totp + ` !~ E'[\\r\\n]'`
+	rows, err := s.db.Query(ctx, `SELECT `+email+`,`+password+`,`+totp+` FROM core_accounts`+where+eligible+` ORDER BY id`, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var address, secret, otp string
+		if err = rows.Scan(&address, &secret, &otp); err != nil {
+			return err
+		}
+		if _, err = fmt.Fprintf(w, "%s----%s----%s\n", address, secret, otp); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
